@@ -1,0 +1,1 @@
+{"timestamp":"2026-11-28T12:00:00Z","src_ip":"45.142.212.21","method":"POST","path":"/v1.41/containers/create","privileged":true,"binds":["/:/host:rw"]}

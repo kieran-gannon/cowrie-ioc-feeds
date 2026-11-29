@@ -1,0 +1,132 @@
+"""Write the public feeds and their integrity manifest."""
+import argparse
+import csv
+import hashlib
+import ipaddress
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from .common import URL, day, defang, midnight, read_state, site_url, utc, write_json
+from .extract_iocs import window_rows
+
+IP_COLUMNS = "ip first_seen_utc last_seen_utc hit_count tags mitre defanged_urls sha256".split()
+HASH_COLUMNS = "sha256 first_seen_utc last_seen_utc hit_count signature file_type mb_status mb_url defanged_urls mitre".split()
+
+
+def safe_values(value):
+    if isinstance(value, str):
+        return URL.sub(lambda match: defang(match.group()), value)
+    if isinstance(value, list):
+        return [safe_values(item) for item in value]
+    if isinstance(value, dict):
+        return {key: safe_values(item) for key, item in value.items()}
+    return value
+
+
+def csv_cell(value):
+    if isinstance(value, list):
+        value = ";".join(map(str, value))
+    # Spreadsheet programs evaluate formula-like prefixes in untrusted text.
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        value = "'" + value
+    return value
+
+
+def export(state, target, out_dir, *, now=None, base=None):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    generated = utc(now or datetime.now(UTC))
+    source = site_url(base)
+    files = []
+
+    def record(name, ttl, count):
+        data = (out_dir / name).read_bytes()
+        files.append({"name": name, "path": f"feeds/{name}", "format": name.rsplit(".", 1)[1],
+                      "ttl": ttl, "count": count, "bytes": len(data),
+                      "sha256": hashlib.sha256(data).hexdigest()})
+
+    def structured(feed, days, rows, columns=None):
+        rows = safe_values(rows)
+        ttl = f"{days}d" if days else "permanent"
+        write_json(out_dir / f"{feed}.json", {
+            "schema_version": "1.0", "feed": feed, "generated_at_utc": generated,
+            "window_days": days, "count": len(rows), "items": rows,
+        })
+        record(f"{feed}.json", ttl, len(rows))
+        if columns:
+            with (out_dir / f"{feed}.csv").open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.writer(handle, lineterminator="\n")
+                writer.writerow(columns)
+                writer.writerows([csv_cell(row.get(column)) for column in columns] for row in rows)
+            record(f"{feed}.csv", ttl, len(rows))
+
+    for label, days in (("24h", 1), ("7d", 7)):
+        feed = f"high-confidence-ips-{label}"
+        start = midnight(target - timedelta(days=days - 1))
+        end = midnight(target + timedelta(days=1)) - timedelta(seconds=1)
+        addresses = sorted(window_rows(state, target, "ips", days,
+                                       lambda row: row["high_confidence"]))
+        header = [
+            f"# feed: {feed}", f"# generated_at_utc: {generated}",
+            f"# utc_window: {utc(start)} .. {utc(end)}", f"# ttl_hours: {days * 24}",
+            f"# count: {len(addresses)}", f"# source: {source}",
+            "# policy: post-auth/payload/decoy-abuse only; loopback, self-IP & benign scanners excluded",
+        ]
+        name = f"{feed}.txt"
+        (out_dir / name).write_text("\n".join(header + addresses) + "\n",
+                                    encoding="utf-8", newline="\n")
+        record(name, label, len(addresses))
+
+    for feed, days, tag in (("gpu-miner-iocs", 30, "gpu-lure"),
+                            ("ollama-abusers-7d", 7, "ollama-abuse"),
+                            ("docker-escapes-7d", 7, "docker-escape")):
+        items = window_rows(state, target, "ips", days, lambda row: tag in row["tags"])
+        rows = []
+        for address, row in sorted(items.items()):
+            rows.append({"ip": address, **{key: row[key] for key in
+                         ("first_seen_utc", "last_seen_utc", "hit_count", "ports", "tags", "mitre")},
+                         "defanged_urls": row["sample_urls_defanged"], "sha256": row["sample_hashes"]})
+        structured(feed, days, rows, IP_COLUMNS)
+
+    hashes = window_rows(state, target, "hashes")
+    rows = []
+    for digest, row in sorted(hashes.items()):
+        enrichment = state["enrichment_cache"].get(digest, {})
+        rows.append({"sha256": digest, **row, "mb_status": enrichment.get("status", "pending"),
+                     "signature": enrichment.get("signature"), "file_type": enrichment.get("file_type"),
+                     "mb_url": enrichment.get("reference_url"), "mb_tags": enrichment.get("tags", [])})
+    structured("malware-hashes", None, rows, HASH_COLUMNS)
+
+    fingerprints = window_rows(state, target, "hassh", 7)
+    structured("hassh-7d", 7, [{"hassh": key, **row} for key, row in sorted(fingerprints.items())])
+    hygiene = state["days"].get(target.isoformat(), {}).get("hygiene", {})
+    manifest = {"generated_at_utc": generated, "latest_utc_date": target.isoformat(),
+                "sensor_region": state.get("sensor_region", "Singapore"),
+                "site_base_url": source, "hygiene_summary": {
+                    field: hygiene.get(field, 0) for field in
+                    ("raw_events", "excluded_noise", "excluded_benign_scanners", "parse_errors")
+                }, "feeds": files}
+    write_json(out_dir / "manifest.json", manifest)
+    return manifest
+
+
+def validate(dist):
+    for path in (dist / "index.html", dist / "feeds/manifest.json"):
+        if path.stat().st_size == 0:
+            raise ValueError(f"empty output: {path}")
+    for path in (dist / "feeds").glob("*.txt"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#"):
+                ipaddress.ip_address(line)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--date", required=True, type=day)
+    parser.add_argument("--state-path", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, default=Path("dist/feeds"))
+    args = parser.parse_args()
+    export(read_state(args.state_path), args.date, args.out_dir)
+
+
+if __name__ == "__main__":
+    main()

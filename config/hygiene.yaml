@@ -1,0 +1,9 @@
+sensor_region: Singapore
+excluded_ips:
+  - "127.0.0.1"
+  - "::1"
+  - "31.57.224.221"
+excluded_filename_globs:
+  - "DASHBOARD_VALIDATION_*.bin"
+drop_non_global_ips: true
+max_prompt_preview_chars: 160

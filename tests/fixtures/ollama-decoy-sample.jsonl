@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-28T11:00:00Z","src_ip":"2606:4700:0000:0000:0000:0000:0000:1111","method":"POST","path":"/api/generate","prompt":"<script>example</script>"}
+{"timestamp":"2026-11-28T11:00:01Z","src_ip":"45.142.212.20","method":"GET","path":"/api/tags"}

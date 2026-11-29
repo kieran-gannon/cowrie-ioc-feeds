@@ -1,0 +1,117 @@
+"""Shared schema, input validation and serialization."""
+import argparse
+import html
+import ipaddress
+import json
+import os
+import re
+import tempfile
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICES = {"cowrie-hybrid": "cowrie-ssh", "ollama-decoy": "ollama-decoy",
+            "docker-decoy": "docker-decoy"}
+URL = re.compile(r"""(?i)\b(?:https?|ftp)://[^\s<>"'`|;]+""")
+DEFAULT_SITE = "https://kieran-gannon.github.io/cowrie-ioc-feeds"
+
+
+def day(value):
+    try:
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() == value:
+            return parsed
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected YYYY-MM-DD")
+
+
+def midnight(value):
+    return datetime.combine(value, time.min, UTC)
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        raise ValueError("missing timestamp")
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp has no timezone")
+    return parsed.astimezone(UTC)
+
+
+def utc(value):
+    return value.isoformat(timespec="microseconds" if value.microsecond else "seconds").replace("+00:00", "Z")
+
+
+def yesterday():
+    return datetime.now(UTC).date() - timedelta(days=1)
+
+
+def ip(value):
+    if not isinstance(value, str) or "%" in value:
+        raise ValueError("invalid IP")
+    parsed = ipaddress.ip_address(value)
+    return getattr(parsed, "ipv4_mapped", None) or parsed
+
+
+def defang(value):
+    scheme, rest = value.split("://", 1)
+    authority = re.split(r"[/#?]", rest, maxsplit=1)[0]
+    hostport = authority.rsplit("@", 1)[-1]
+    if hostport.startswith("["):
+        host = hostport.partition("]")[0] + "]"
+    else:
+        host = hostport.partition(":")[0]
+    left, dot, right = host.rpartition(".")
+    safe_host = f"{left}[.]{right}" if dot else host
+    return {"http": "hxxp", "https": "hxxps", "ftp": "fxp"}[scheme.lower()] + "://" + safe_host + hostport[len(host):] + rest[len(authority):]
+
+
+def urls(value):
+    return {defang(match.group()) for match in URL.finditer(value)}
+
+
+def site_url(value=None):
+    value = (value or os.getenv("SITE_BASE_URL") or DEFAULT_SITE).rstrip("/")
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.query or parsed.fragment or not re.fullmatch(r"https?://[A-Za-z0-9.:-]+(?:/[A-Za-z0-9._/-]*)?", value):
+        raise ValueError("invalid site base URL")
+    return value
+
+
+def escape(value):
+    return html.escape(str(value), quote=True)
+
+
+def empty_state():
+    return {"schema_version": "1.0", "updated_at_utc": None, "processed_dates": [],
+            "ips": {}, "hashes": {}, "hassh": {}, "enrichment_cache": {}, "days": {}}
+
+
+def read_state(path):
+    if not path.exists():
+        return empty_state()
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if state.get("schema_version") != "1.0" or not isinstance(state.get("days"), dict):
+        raise ValueError("unsupported IOC state format")
+    return state
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            json.dump(value, handle, indent=2, sort_keys=True, ensure_ascii=True)
+            handle.write("\n")
+            handle.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def stream_for(filename, target):
+    return next((prefix for prefix in SERVICES if
+                 filename.startswith(f"{prefix}-{target}") and
+                 filename.endswith((".jsonl", ".jsonl.gz"))), None)

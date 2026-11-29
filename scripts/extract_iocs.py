@@ -1,0 +1,256 @@
+"""Apply hygiene, classify events and maintain rolling IOC state."""
+import argparse
+import gzip
+import zlib
+import json
+import re
+import sys
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
+from ipaddress import ip_network
+from pathlib import Path
+
+import yaml
+
+from .common import ROOT, SERVICES, day, ip, read_state, stream_for, timestamp, urls, utc, write_json
+
+GPU = re.compile(r"\b(nvidia-smi|lspci|nvcc|cuda|xmrig|t-rex|lolminer|torch\.cuda)\b", re.I)
+FETCH = re.compile(r"\b(curl|wget|tftp|scp)\b", re.I)
+TRANSFER = {"cowrie.session.file_download", "cowrie.session.file_upload"}
+COMMAND = {"cowrie.command.input", "cowrie.command.hybrid"}
+RULES = {
+    "gpu-lure": ["T1082", "T1496"],
+    "payload-fetch": ["T1105"],
+    "ollama-abuse": ["T1496", "T1595"],
+    "docker-escape": ["T1610", "T1611"],
+}
+HEX64 = re.compile("[0-9a-fA-F]{64}")
+HEX32 = re.compile("[0-9a-fA-F]{32}")
+TEXT_FIELDS = ("filename", "outfile", "input", "url", "path")
+HYGIENE = ROOT / "config/hygiene.yaml"
+ALLOWLIST = ROOT / "config/benign_scanners.txt"
+
+
+def string(value):
+    return value if isinstance(value, str) else ""
+
+
+def load_policy(config, allowlist):
+    settings = yaml.safe_load(config.read_text(encoding="utf-8"))
+    scanners = [ip_network(line) for raw in allowlist.read_text(encoding="utf-8").splitlines()
+                if (line := raw.partition("#")[0].strip())]
+    return settings, scanners
+
+
+def events(directory, target, stats):
+    seen = set()
+    for path in sorted(directory.rglob("*")):
+        stream = stream_for(path.name, target)
+        if not stream or not path.is_file():
+            continue
+        seen.add(stream)
+        opener = gzip.open if path.suffix == ".gz" else open
+        try:
+            with opener(path, "rb") as handle:
+                for number, line in enumerate(handle, 1):
+                    if not line.strip():
+                        continue
+                    stats["raw_events"] += 1
+                    try:
+                        event = json.loads(line)
+                        if not isinstance(event, dict):
+                            raise ValueError("event is not an object")
+                    except (ValueError, RecursionError):
+                        stats["parse_errors"] += 1
+                        print(f"{stream} {target} line {number}: malformed JSON", file=sys.stderr)
+                        continue
+                    yield stream, event
+        except (OSError, EOFError, zlib.error):
+            stats["parse_errors"] += 1
+            print(f"{stream} {target}: unreadable log data", file=sys.stderr)
+    for stream in sorted(SERVICES.keys() - seen):
+        print(f"warning: no {stream} logs for {target}", file=sys.stderr)
+
+
+def validation_artifact(event, globs):
+    for field in TEXT_FIELDS:
+        for token in re.findall(r"[^\s/\"'<>|;&?=]+", string(event.get(field))):
+            if any(fnmatchcase(token, pattern) for pattern in globs):
+                return True
+    return False
+
+
+def clean_events(directory, target, policy, scanners, stats):
+    excluded = {ip(value) for value in policy["excluded_ips"]}
+    blocked_sessions = set()
+    candidates = []
+    for stream, event in events(directory, target, stats):
+        try:
+            when = timestamp(event.get("timestamp"))
+            address = ip(event.get("src_ip"))
+        except (ValueError, OverflowError):
+            stats["excluded_noise"] += 1
+            continue
+        non_global = (not address.is_global or address.is_multicast or address.is_reserved
+                      or getattr(address, "is_site_local", False))
+        if when.date() != target or address in excluded or (policy["drop_non_global_ips"] and non_global):
+            stats["excluded_noise"] += 1
+            continue
+        session = string(event.get("session")) if stream == "cowrie-hybrid" else ""
+        artifact = stream == "cowrie-hybrid" and validation_artifact(
+            event, policy["excluded_filename_globs"]
+        )
+        if artifact and session:
+            blocked_sessions.add(session)
+        candidates.append((stream, event, when, address, session, artifact))
+
+    for stream, event, when, address, session, artifact in candidates:
+        if artifact or session in blocked_sessions:
+            stats["excluded_noise"] += 1
+        elif any(address in network for network in scanners):
+            stats["excluded_benign_scanners"] += 1
+        else:
+            yield stream, event, when, str(address), session
+
+
+def signals(stream, event):
+    event_id = string(event.get("eventid"))
+    command = stream == "cowrie-hybrid" and event_id in COMMAND and not (
+        event_id == "cowrie.command.hybrid" and event.get("provenance") == "llm_simulated"
+    )
+    text = string(event.get("input")) if command else ""
+    transfer = stream == "cowrie-hybrid" and event_id in TRANSFER
+    found_urls = urls(text) if FETCH.search(text) else set()
+    if transfer:
+        found_urls.update(urls(string(event.get("url"))))
+    tags = set()
+    if GPU.search(text):
+        tags.add("gpu-lure")
+    if transfer or found_urls:
+        tags.add("payload-fetch")
+    path = string(event.get("path")).partition("?")[0].lower()
+    if stream == "ollama-decoy" and (path in {"/api/generate", "/api/chat"}
+                                     or event.get("rate_limited") is True):
+        tags.add("ollama-abuse")
+    if stream == "docker-decoy":
+        binds = event.get("binds")
+        host_bind = isinstance(binds, list) and any(string(bind).startswith("/:/") for bind in binds)
+        create = string(event.get("method")).upper() == "POST" and re.fullmatch(
+            r"(?:/v[0-9.]+)?/(?:containers|images)/create/?", path
+        )
+        if create or event.get("privileged") is True or host_bind:
+            tags.add("docker-escape")
+    digest = string(event.get("shasum"))
+    return command, tags, found_urls, digest.lower() if transfer and HEX64.fullmatch(digest) else None
+
+
+def merge(table, key, incoming):
+    row = table.setdefault(key, {})
+    for field, value in incoming.items():
+        if field == "first_seen_utc":
+            row[field] = min(row.get(field, value), value, key=timestamp)
+        elif field == "last_seen_utc":
+            row[field] = max(row.get(field, value), value, key=timestamp)
+        elif isinstance(value, bool):
+            row[field] = row.get(field, False) or value
+        elif isinstance(value, int):
+            row[field] = row.get(field, 0) + value
+        else:
+            row[field] = sorted(set(row.get(field, ())) | set(value))
+
+
+def classify(clean):
+    ips, hashes, hassh = {}, {}, {}
+    auth = {}
+    commands = {}
+    banners = defaultdict(set)
+    fingerprints = {}
+    for stream, event, when, address, session in clean:
+        event_id = event.get("eventid") if stream == "cowrie-hybrid" else None
+        session_key = (address, session)
+        command, tags, found_urls, sha256 = signals(stream, event)
+        seen = utc(when)
+        times = {"first_seen_utc": seen, "last_seen_utc": seen}
+        mitre = {technique for tag in tags for technique in RULES[tag]}
+        port = event.get("dst_port")
+        merge(ips, address, {
+            **times, "hit_count": 1, "high_confidence": bool(tags),
+            "services": [SERVICES[stream]], "tags": tags, "mitre": mitre,
+            "ports": [port] if type(port) is int and 0 < port <= 65535 else [],
+            "sample_urls_defanged": found_urls, "sample_hashes": [sha256] if sha256 else [],
+        })
+        if sha256:
+            merge(hashes, sha256, {**times, "hit_count": 1, "defanged_urls": found_urls,
+                                   "source_ips": [address], "mitre": ["T1105", "T1059.004"]})
+        if session and event_id == "cowrie.login.success":
+            auth[session_key] = min(when, auth.get(session_key, when))
+        if session and command:
+            commands[session_key] = max(when, commands.get(session_key, when))
+        if session and event_id == "cowrie.client.version" and string(event.get("version")):
+            banners[session_key].add(string(event["version"])[:160])
+        fingerprint = string(event.get("hassh"))
+        if event_id == "cowrie.client.kex" and HEX32.fullmatch(fingerprint):
+            key = (fingerprint.lower(), session_key if session else (address, when))
+            merge(fingerprints, key, times)
+
+    for key in auth.keys() & commands.keys():
+        if auth[key] <= commands[key]:
+            ips[key[0]]["high_confidence"] = True
+
+    for (fingerprint, session_key), times in fingerprints.items():
+        merge(hassh, fingerprint, {**times, "session_count": 1,
+                                   "client_banners": banners.get(session_key, ()), "mitre": ["T1110"]})
+    return ips, hashes, hassh
+
+
+def window_rows(state, target, table, days=None, matches=lambda row: True):
+    start = target - timedelta(days=days - 1) if days else None
+    result = {}
+    for key, bucket in sorted(state["days"].items()):
+        if key > target.isoformat() or (start and key < start.isoformat()):
+            continue
+        for indicator, row in bucket.get(table, {}).items():
+            if matches(row):
+                merge(result, indicator, row)
+    return result
+
+
+def extract(target, log_dir, state, config=HYGIENE, allowlist=ALLOWLIST, force=False):
+    date_key = target.isoformat()
+    if date_key in state["days"] and not force:
+        return False
+    settings, scanners = load_policy(config, allowlist)
+    stats = dict.fromkeys(("raw_events", "excluded_noise", "excluded_benign_scanners", "parse_errors"), 0)
+    ips, hashes, hassh = classify(clean_events(log_dir, target, settings, scanners, stats))
+    state["days"][date_key] = {"ips": ips, "hashes": hashes, "hassh": hassh, "hygiene": stats}
+    state["processed_dates"] = sorted(state["days"])
+    latest = day(state["processed_dates"][-1])
+    for key, bucket in state["days"].items():
+        for table, retention in (("ips", 30), ("hassh", 7)):
+            if day(key) < latest - timedelta(days=retention - 1):
+                bucket.pop(table, None)
+    state["ips"] = window_rows(state, latest, "ips", 30)
+    state["hassh"] = window_rows(state, latest, "hassh", 7)
+    state["hashes"] = window_rows(state, latest, "hashes")
+    state["sensor_region"] = settings["sensor_region"]
+    state["updated_at_utc"] = utc(datetime.now(UTC))
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--date", required=True, type=day)
+    parser.add_argument("--log-dir", required=True, type=Path)
+    parser.add_argument("--state-path", required=True, type=Path)
+    parser.add_argument("--hygiene-config", type=Path, default=HYGIENE)
+    parser.add_argument("--allowlist", type=Path, default=ALLOWLIST)
+    parser.add_argument("--force-reprocess", action="store_true")
+    args = parser.parse_args()
+    state = read_state(args.state_path)
+    if extract(args.date, args.log_dir, state, args.hygiene_config, args.allowlist, args.force_reprocess):
+        write_json(args.state_path, state)
+
+
+if __name__ == "__main__":
+    main()

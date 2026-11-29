@@ -1,0 +1,33 @@
+# Censys published scan network seed:
+# https://docs.censys.com/docs/opt-out-of-data-collection
+66.132.148.0/24
+66.132.153.0/24
+66.132.159.0/24
+66.132.172.0/24
+66.132.186.0/24
+66.132.195.0/24
+66.132.224.0/24
+162.142.125.0/24
+167.94.138.0/24
+167.94.145.0/24
+167.94.146.0/24
+167.248.133.0/24
+199.45.154.0/24
+199.45.155.0/24
+# Shodan scanner seed (crawler hosts tracked by OpenFilters):
+# https://github.com/OpenFilters/internet-scanners
+71.6.146.185/32
+71.6.158.166/32
+# Shadowserver scanner observed in the Shodan internet-scanners dataset:
+# https://book.shodan.io/enterprise/database-files/internet-scanners/
+64.62.156.207/32
+# BinaryEdge published-source seed from the MISP warning list:
+# https://misp-project.org/warninglists/
+100.20.118.33/32
+100.20.138.123/32
+100.20.153.121/32
+100.20.177.21/32
+100.20.181.236/32
+# GreyNoise classifies the Censys, Shodan and BinaryEdge operators above as
+# benign. Add reviewed IP results from classification:benign as host CIDRs.
+# https://github.com/GreyNoise-Intelligence/GNQL
