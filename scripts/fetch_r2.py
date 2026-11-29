@@ -21,7 +21,7 @@ class R2:
             aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
         )
 
-    def fetch(self, target, directory, state_path):
+    def fetch(self, target, directory, state_path, *, skip_processed=False):
         from botocore.exceptions import ClientError
 
         try:
@@ -31,7 +31,9 @@ class R2:
                 raise
             print("R2 state missing; initializing v1 state", file=sys.stderr)
             write_json(state_path, empty_state())
-        read_state(state_path)
+        state = read_state(state_path)
+        if skip_processed and target.isoformat() in state["processed_dates"]:
+            return
 
         for page in self.client.get_paginator("list_objects_v2").paginate(
             Bucket=self.bucket, Prefix=self.prefix

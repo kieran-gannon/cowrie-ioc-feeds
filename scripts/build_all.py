@@ -33,7 +33,7 @@ def main():
             remote = R2()
             log_dir = Path(work) / "logs"
             previous = Path(work) / "state.json"
-            remote.fetch(args.date, log_dir, previous)
+            remote.fetch(args.date, log_dir, previous, skip_processed=not args.force_reprocess)
         state = read_state(previous)
         extract(args.date, log_dir, state, force=args.force_reprocess)
         if not args.skip_enrichment:
