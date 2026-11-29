@@ -20,7 +20,7 @@ def test_output_integrity(sample, tmp_path):
     html = page.read_text()
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
-    assert len(manifest["feeds"]) == 11
+    assert len(manifest["feeds"]) == 13
     for item in manifest["feeds"]:
         path = tmp_path / item["path"]
         data = path.read_bytes()

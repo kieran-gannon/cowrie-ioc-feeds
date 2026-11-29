@@ -87,6 +87,14 @@ def export(state, target, out_dir, *, now=None, base=None):
                          "defanged_urls": row["sample_urls_defanged"], "sha256": row["sample_hashes"]})
         structured(feed, days, rows, IP_COLUMNS)
 
+    delivery = window_rows(state, target, "payload_delivery", 7)
+    structured("payload-delivery-7d", 7, [
+        {"host_defanged": row["hosts"][0], "url_defanged": url,
+         "first_seen_utc": row["first_seen_utc"], "last_seen_utc": row["last_seen_utc"],
+         "session_count": len(row["sessions"]), "outcomes": row["outcomes"], "sha256": row["sha256"]}
+        for url, row in sorted(delivery.items())
+    ], "host_defanged url_defanged first_seen_utc last_seen_utc session_count outcomes sha256".split())
+
     hashes = window_rows(state, target, "hashes")
     rows = []
     for digest, row in sorted(hashes.items()):

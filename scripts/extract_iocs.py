@@ -15,6 +15,8 @@ import yaml
 
 from .common import ROOT, SERVICES, day, ip, read_state, stream_for, timestamp, urls, utc, write_json
 
+from .payload_delivery import command_delivery_urls, delivery_urls
+
 GPU = re.compile(r"\b(nvidia-smi|lspci|nvcc|cuda|xmrig|t-rex|lolminer|torch\.cuda)\b", re.I)
 FETCH = re.compile(r"\b(curl|wget|tftp|scp)\b", re.I)
 TRANSFER = {"cowrie.session.file_download", "cowrie.session.file_upload"}
@@ -166,7 +168,7 @@ def merge(table, key, incoming):
 
 
 def classify(clean):
-    ips, hashes, hassh = {}, {}, {}
+    ips, hashes, hassh, delivery = {}, {}, {}, {}
     auth = {}
     commands = {}
     banners = defaultdict(set)
@@ -185,6 +187,22 @@ def classify(clean):
             "ports": [port] if type(port) is int and 0 < port <= 65535 else [],
             "sample_urls_defanged": found_urls, "sample_hashes": [sha256] if sha256 else [],
         })
+        listed_urls = set()
+        status = "attempted"
+        if event_id in ("cowrie.session.file_download", "cowrie.session.file_download.failed") and (
+            event.get("provenance") != "llm_simulated"
+        ):
+            listed_urls = set(delivery_urls(string(event.get("url"))))
+            if sha256 and not event.get("partial") and not event.get("truncated"):
+                status = "captured"
+        elif command:
+            listed_urls = set(command_delivery_urls(string(event.get("input"))))
+        for host, url in listed_urls:
+            merge(delivery, url, {
+                **times, "outcomes": [status], "hosts": [host],
+                "sha256": [sha256] if status == "captured" else [],
+                "sessions": [session] if session else [],
+            })
         if sha256:
             merge(hashes, sha256, {**times, "hit_count": 1, "defanged_urls": found_urls,
                                    "source_ips": [address], "mitre": ["T1105", "T1059.004"]})
@@ -206,7 +224,7 @@ def classify(clean):
     for (fingerprint, session_key), times in fingerprints.items():
         merge(hassh, fingerprint, {**times, "session_count": 1,
                                    "client_banners": banners.get(session_key, ()), "mitre": ["T1110"]})
-    return ips, hashes, hassh
+    return ips, hashes, hassh, delivery
 
 
 def window_rows(state, target, table, days=None, matches=lambda row: True):
@@ -227,12 +245,13 @@ def extract(target, log_dir, state, config=HYGIENE, allowlist=ALLOWLIST, force=F
         return False
     settings, scanners = load_policy(config, allowlist)
     stats = dict.fromkeys(("raw_events", "excluded_noise", "excluded_benign_scanners", "parse_errors"), 0)
-    ips, hashes, hassh = classify(clean_events(log_dir, target, settings, scanners, stats))
-    state["days"][date_key] = {"ips": ips, "hashes": hashes, "hassh": hassh, "hygiene": stats}
+    ips, hashes, hassh, delivery = classify(clean_events(log_dir, target, settings, scanners, stats))
+    state["days"][date_key] = {"ips": ips, "hashes": hashes, "hassh": hassh,
+                               "payload_delivery": delivery, "hygiene": stats}
     state["processed_dates"] = sorted(state["days"])
     latest = day(state["processed_dates"][-1])
     for key, bucket in state["days"].items():
-        for table, retention in (("ips", 30), ("hassh", 7)):
+        for table, retention in (("ips", 30), ("hassh", 7), ("payload_delivery", 7)):
             if day(key) < latest - timedelta(days=retention - 1):
                 bucket.pop(table, None)
     state["ips"] = window_rows(state, latest, "ips", 30)
