@@ -169,6 +169,7 @@ def merge(table, key, incoming):
 
 def classify(clean):
     ips, hashes, hassh, delivery = {}, {}, {}, {}
+    ip_sessions = defaultdict(set)
     auth = {}
     commands = {}
     banners = defaultdict(set)
@@ -176,6 +177,8 @@ def classify(clean):
     for stream, event, when, address, session in clean:
         event_id = event.get("eventid") if stream == "cowrie-hybrid" else None
         session_key = (address, session)
+        if stream == "cowrie-hybrid" and session:
+            ip_sessions[address].add(session)
         command, tags, found_urls, sha256 = signals(stream, event)
         seen = utc(when)
         times = {"first_seen_utc": seen, "last_seen_utc": seen}
@@ -183,6 +186,7 @@ def classify(clean):
         port = event.get("dst_port")
         merge(ips, address, {
             **times, "hit_count": 1, "high_confidence": bool(tags),
+            "sessionless_requests": int(stream != "cowrie-hybrid" and not session),
             "services": [SERVICES[stream]], "tags": tags, "mitre": mitre,
             "ports": [port] if type(port) is int and 0 < port <= 65535 else [],
             "sample_urls_defanged": found_urls, "sample_hashes": [sha256] if sha256 else [],
@@ -196,7 +200,7 @@ def classify(clean):
             if sha256 and not event.get("partial") and not event.get("truncated"):
                 status = "captured"
         elif command:
-            listed_urls = set(command_delivery_urls(string(event.get("input"))))
+            listed_urls = set(command_delivery_urls(string(event.get("input")), public_only=True))
         for host, url in listed_urls:
             merge(delivery, url, {
                 **times, "outcomes": [status], "hosts": [host],
@@ -217,6 +221,10 @@ def classify(clean):
             key = (fingerprint.lower(), session_key if session else (address, when))
             merge(fingerprints, key, times)
 
+    for address, row in ips.items():
+        row["session_ids"] = sorted(ip_sessions.get(address, ()))
+        row["session_count"] = len(row["session_ids"]) + row["sessionless_requests"]
+
     for key in auth.keys() & commands.keys():
         if auth[key] <= commands[key]:
             ips[key[0]]["high_confidence"] = True
@@ -230,12 +238,20 @@ def classify(clean):
 def window_rows(state, target, table, days=None, matches=lambda row: True):
     start = target - timedelta(days=days - 1) if days else None
     result = {}
+    unknown_sessions = set()
     for key, bucket in sorted(state["days"].items()):
         if key > target.isoformat() or (start and key < start.isoformat()):
             continue
         for indicator, row in bucket.get(table, {}).items():
             if matches(row):
+                if table == "ips" and "session_ids" not in row:
+                    unknown_sessions.add(indicator)
                 merge(result, indicator, row)
+    if table == "ips":
+        for indicator, row in result.items():
+            ids = row.pop("session_ids", ())
+            requests = row.pop("sessionless_requests", 0)
+            row["session_count"] = None if indicator in unknown_sessions else len(ids) + requests
     return result
 
 

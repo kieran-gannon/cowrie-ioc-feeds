@@ -45,3 +45,15 @@ def test_empty_first_run(tmp_path):
     extract(TARGET, tmp_path, state)
     manifest = export(state, TARGET, tmp_path / "feeds")
     assert all(item["count"] == 0 for item in manifest["feeds"])
+
+
+def test_structured_ip_feeds_include_sessions(sample, tmp_path):
+    _, state = sample
+    export(state, TARGET, tmp_path)
+    for feed, hits in (("gpu-miner-iocs", 5), ("ollama-abusers-7d", 1), ("docker-escapes-7d", 1)):
+        item, = json.loads((tmp_path / f"{feed}.json").read_text())["items"]
+        assert (item["hit_count"], item["session_count"]) == (hits, 1)
+        assert "session_ids" not in item
+        with (tmp_path / f"{feed}.csv").open(newline="") as handle:
+            row, = csv.DictReader(handle)
+        assert (row["hit_count"], row["session_count"]) == (str(hits), "1")

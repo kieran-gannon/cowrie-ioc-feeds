@@ -17,3 +17,7 @@ The companion Ollama and Docker decoys record attempts to interact with inferenc
 An independent, rule-based pipeline publishes feeds daily for the preceding UTC day. The directory includes high-confidence IP blocklists, GPU-related activity, Ollama and Docker abuse, observed file hashes, and SSH client fingerprints. The pipeline filters known benign scanners and validation traffic before publishing and provides a SHA-256 manifest for the feed files.
 
 The seven-day payload delivery feed lists defanged URLs and hosts from fetch commands and download events. It distinguishes attempted fetches from captured files, counts distinct sessions, and includes SHA-256 hashes when Cowrie records a capture. Published delivery URLs omit credentials, query strings, and fragments.
+
+## License
+
+The pipeline code and documentation are available under the [MIT License](LICENSE).

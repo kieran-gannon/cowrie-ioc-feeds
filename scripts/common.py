@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = {"cowrie-hybrid": "cowrie-ssh", "ollama-decoy": "ollama-decoy",
             "docker-decoy": "docker-decoy"}
-URL = re.compile(r"""(?i)\b(?:https?|ftp)://[^\s<>"'`|;]+""")
+URL = re.compile(r"""(?i)\b(?:https?|ftp)://[^\s<>"'`|;$(){}&\\]+""")
 DEFAULT_SITE = "https://kieran-gannon.github.io/cowrie-ioc-feeds"
 
 
@@ -68,8 +68,15 @@ def defang(value):
     return {"http": "hxxp", "https": "hxxps", "ftp": "fxp"}[scheme.lower()] + "://" + safe_host + hostport[len(host):] + rest[len(authority):]
 
 
+def trim_url(value):
+    value = value.rstrip("),.")
+    while value.endswith("]") and value.count("]") > value.count("["):
+        value = value[:-1].rstrip("),.")
+    return value
+
+
 def urls(value):
-    return {defang(match.group()) for match in URL.finditer(value)}
+    return {defang(trim_url(match.group())) for match in URL.finditer(value)}
 
 
 def site_url(value=None):

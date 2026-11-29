@@ -6,16 +6,22 @@ import ipaddress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .common import URL, day, defang, midnight, read_state, site_url, utc, write_json
+from .common import URL, day, defang, midnight, read_state, site_url, trim_url, utc, write_json
 from .extract_iocs import window_rows
 
-IP_COLUMNS = "ip first_seen_utc last_seen_utc hit_count tags mitre defanged_urls sha256".split()
+IP_COLUMNS = "ip first_seen_utc last_seen_utc hit_count session_count tags mitre defanged_urls sha256".split()
 HASH_COLUMNS = "sha256 first_seen_utc last_seen_utc hit_count signature file_type mb_status mb_url defanged_urls mitre".split()
+
+
+def defang_match(match):
+    original = match.group()
+    trimmed = trim_url(original)
+    return defang(trimmed) + original[len(trimmed):]
 
 
 def safe_values(value):
     if isinstance(value, str):
-        return URL.sub(lambda match: defang(match.group()), value)
+        return URL.sub(defang_match, value)
     if isinstance(value, list):
         return [safe_values(item) for item in value]
     if isinstance(value, dict):
@@ -83,7 +89,7 @@ def export(state, target, out_dir, *, now=None, base=None):
         rows = []
         for address, row in sorted(items.items()):
             rows.append({"ip": address, **{key: row[key] for key in
-                         ("first_seen_utc", "last_seen_utc", "hit_count", "ports", "tags", "mitre")},
+                         ("first_seen_utc", "last_seen_utc", "hit_count", "session_count", "ports", "tags", "mitre")},
                          "defanged_urls": row["sample_urls_defanged"], "sha256": row["sample_hashes"]})
         structured(feed, days, rows, IP_COLUMNS)
 
