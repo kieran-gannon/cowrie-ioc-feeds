@@ -7,7 +7,7 @@ from .common import day, read_state, write_json, yesterday
 from .enrich_hashes import enrich
 from .export_feeds import export, validate
 from .extract_iocs import extract
-from .fetch_r2 import R2
+from .fetch_drive import Drive
 from .render_site import render
 
 
@@ -30,7 +30,7 @@ def main():
         log_dir = args.local_dir
         previous = args.state_path
         if log_dir is None:
-            remote = R2()
+            remote = Drive()
             log_dir = Path(work) / "logs"
             previous = Path(work) / "state.json"
             remote.fetch(args.date, log_dir, previous, skip_processed=not args.force_reprocess)

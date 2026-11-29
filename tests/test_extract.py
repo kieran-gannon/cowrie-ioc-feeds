@@ -42,3 +42,18 @@ def test_auth_requires_prior_login_in_same_session(tmp_path):
     state = empty_state()
     extract(TARGET, tmp_path, state)
     assert [ip for ip, row in state["ips"].items() if row["high_confidence"]] == ["45.142.212.19"]
+
+
+def test_native_docker_deployment_fields_and_validation_flag(tmp_path):
+    emit(tmp_path, "docker-decoy", TARGET, [
+        {"timestamp": f"{TARGET}T01:00:00Z", "src_ip": "45.142.212.20",
+         "deployment": {"Binds": ["/:/host:rw"]}},
+        {"timestamp": f"{TARGET}T01:01:00Z", "src_ip": "45.142.212.21",
+         "deployment": {"Privileged": True}},
+        {"timestamp": f"{TARGET}T01:02:00Z", "src_ip": "45.142.212.22",
+         "method": "POST", "path": "/v1.41/containers/create", "validation": True},
+    ])
+    state = empty_state()
+    extract(TARGET, tmp_path, state)
+    assert set(state["ips"]) == {"45.142.212.20", "45.142.212.21"}
+    assert all(row["high_confidence"] for row in state["ips"].values())

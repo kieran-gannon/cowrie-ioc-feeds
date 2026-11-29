@@ -36,12 +36,8 @@ jobs:
         env:
           TARGET_DATE: ${{ inputs.date }}
           FORCE_REPROCESS: ${{ inputs.force_reprocess }}
-          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_LOG_PREFIX: ${{ vars.R2_LOG_PREFIX || 'logs/' }}
-          R2_STATE_KEY: ${{ vars.R2_STATE_KEY }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          DRIVE_OAUTH_JSON: ${{ secrets.DRIVE_OAUTH_JSON }}
           MALWAREBAZAAR_AUTH_KEY: ${{ secrets.MALWAREBAZAAR_AUTH_KEY }}
         run: |
           set -euo pipefail
@@ -51,14 +47,11 @@ jobs:
           python3 -m scripts.build_all "${args[@]}"
       - name: Validate site
         run: python3 -c 'from pathlib import Path; from scripts.export_feeds import validate; validate(Path("dist"))'
-      - name: Save private state to R2
+      - name: Save private state to Drive
         env:
-          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_STATE_KEY: ${{ vars.R2_STATE_KEY }}
-        run: python3 -m scripts.fetch_r2 --upload-state --state-path .work/ioc_state.json
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          DRIVE_OAUTH_JSON: ${{ secrets.DRIVE_OAUTH_JSON }}
+        run: python3 -m scripts.fetch_drive --upload-state --state-path .work/ioc_state.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

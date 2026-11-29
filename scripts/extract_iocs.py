@@ -98,8 +98,8 @@ def clean_events(directory, target, policy, scanners, stats):
             stats["excluded_noise"] += 1
             continue
         session = string(event.get("session")) if stream == "cowrie-hybrid" else ""
-        artifact = stream == "cowrie-hybrid" and validation_artifact(
-            event, policy["excluded_filename_globs"]
+        artifact = event.get("validation") is True or (
+            stream == "cowrie-hybrid" and validation_artifact(event, policy["excluded_filename_globs"])
         )
         if artifact and session:
             blocked_sessions.add(session)
@@ -134,12 +134,17 @@ def signals(stream, event):
                                      or event.get("rate_limited") is True):
         tags.add("ollama-abuse")
     if stream == "docker-decoy":
-        binds = event.get("binds")
-        host_bind = isinstance(binds, list) and any(string(bind).startswith("/:/") for bind in binds)
+        deployment = event.get("deployment")
+        if not isinstance(deployment, dict):
+            deployment = {}
+        bind_lists = (event.get("binds"), deployment.get("Binds"))
+        host_bind = any(string(bind).startswith("/:/")
+                        for binds in bind_lists if isinstance(binds, list) for bind in binds)
+        privileged = event.get("privileged") is True or deployment.get("Privileged") is True
         create = string(event.get("method")).upper() == "POST" and re.fullmatch(
             r"(?:/v[0-9.]+)?/(?:containers|images)/create/?", path
         )
-        if create or event.get("privileged") is True or host_bind:
+        if create or privileged or host_bind:
             tags.add("docker-escape")
     digest = string(event.get("shasum"))
     return command, tags, found_urls, digest.lower() if transfer and HEX64.fullmatch(digest) else None
