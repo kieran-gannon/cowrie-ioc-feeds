@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -96,6 +97,7 @@ class Drive:
         prefixes += [f"{stream}-{target}" for stream in SERVICES]
         condition = " or ".join(f"name contains '{prefix}'" for prefix in prefixes)
         seen = set()
+        downloads = []
         for file in sorted(self.list(condition), key=lambda item: (item["name"], item["id"])):
             name = file["name"]
             if "/" in name or "\\" in name or name in seen:
@@ -110,7 +112,13 @@ class Drive:
                 continue
             seen.add(name)
             subdir = hashlib.sha256(file["id"].encode()).hexdigest()
-            self.download(file["id"], directory / subdir / staged)
+            downloads.append((file["id"], directory / subdir / staged))
+        print(f"Google Drive: downloading {len(downloads)} batches for {target}", flush=True)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = pool.map(lambda batch: self.download(*batch), downloads)
+            for number, _ in enumerate(results, 1):
+                if number % 100 == 0 or number == len(downloads):
+                    print(f"Google Drive: downloaded {number}/{len(downloads)} batches", flush=True)
 
     def upload(self, path):
         if not path.is_file():

@@ -44,6 +44,7 @@ jobs:
           args=(--dry-run)
           if [[ -n "$TARGET_DATE" ]]; then args+=(--date "$TARGET_DATE"); fi
           if [[ "$FORCE_REPROCESS" == true ]]; then args+=(--force-reprocess); fi
+          if [[ -z "$MALWAREBAZAAR_AUTH_KEY" ]]; then args+=(--skip-enrichment); fi
           python3 -m scripts.build_all "${args[@]}"
       - name: Validate site
         run: python3 -c 'from pathlib import Path; from scripts.export_feeds import validate; validate(Path("dist"))'
