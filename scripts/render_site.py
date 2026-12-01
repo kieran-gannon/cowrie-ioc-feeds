@@ -46,21 +46,74 @@ def render(manifest, output, base=None):
 <link rel="canonical" href="{escape(base)}/">
 <title>Cowrie IOC Feeds</title>
 <style>
-:root{{color-scheme:dark;background:#0c0d0f;color:#e5e7eb;font:16px/1.55 system-ui,sans-serif}}
-body{{margin:0}} main{{max-width:70rem;margin:auto;padding:clamp(1rem,5vw,3rem)}}
-header,section{{border-bottom:1px solid #23262c;padding-bottom:1.5rem;margin-bottom:1.5rem}}
-h1,h2,h3,p{{margin:.45em 0}} h1{{font-size:clamp(1.85rem,5vw,2.75rem);line-height:1.2}}
-h2{{font-size:1.25rem}} h3{{font-size:1rem}} a{{color:inherit;text-underline-offset:.18em}}
-a:hover,a:focus-visible,time{{color:#e59a3c}} .meta{{color:#aeb5bf}} .numeric{{text-align:right}}
-code,pre,time,td{{font-variant-numeric:tabular-nums}} code,pre{{font-family:ui-monospace,monospace}}
-.table{{overflow-x:auto}} table{{width:100%;border-collapse:collapse;white-space:nowrap}}
-th,td{{padding:.55rem .7rem;border-bottom:1px solid #23262c;text-align:left}}
-thead,pre{{background:#121418}} tbody th{{font-weight:500}}
-pre{{border:1px solid #23262c;padding:.75rem;overflow:auto;margin:.4rem 0 1rem}}
+    :root {{
+      color-scheme: light dark;
+      --background: #fafaf8;
+      --text: #202321;
+      --muted: #515953;
+      --rule: #dddeda;
+      --accent: #245a72;
+      font-family: system-ui, sans-serif;
+    }}
+
+    @media (prefers-color-scheme: dark) {{
+      :root {{
+        --background: #181b19;
+        --text: #edf0ea;
+        --muted: #b4bdb5;
+        --rule: #3b433d;
+        --accent: #96ccdf;
+      }}
+    }}
+
+    *, *::before, *::after {{ box-sizing: border-box; }}
+    html {{ background: var(--background); color: var(--text); }}
+    body {{ width: min(calc(100% - 2.5rem), 58rem); margin: 0 auto; line-height: 1.65; }}
+    a {{ color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .2em; }}
+    a:hover {{ text-decoration-thickness: 2px; }}
+    :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 4px; }}
+    .skip-link {{ position: absolute; top: .5rem; left: .5rem; padding: .5rem .75rem;
+                 background: var(--background); transform: translateY(-150%); }}
+    .skip-link:focus {{ transform: none; }}
+    nav {{ display: flex; flex-wrap: wrap; gap: 0 1.25rem; padding-block: 1rem;
+           border-bottom: 1px solid var(--rule); font-size: .9375rem; }}
+    nav a {{ display: inline-flex; align-items: center; min-height: 2.75rem;
+             color: var(--muted); text-decoration: none; }}
+    nav a:hover {{ text-decoration: underline; }}
+    .intro {{ padding-block: clamp(3rem, 9vw, 5.5rem); }}
+    section {{ border-top: 1px solid var(--rule); padding-block: 1.75rem;
+               scroll-margin-top: 1.5rem; }}
+    h1, h2, p {{ margin: 0; }}
+    h1 {{ margin-bottom: 1rem; font-size: clamp(2.5rem, 8vw, 4rem);
+          font-weight: 650; letter-spacing: -.045em; line-height: 1.1; }}
+    h2 {{ margin-bottom: .5rem; font-size: 1.125rem; font-weight: 650; line-height: 1.35; }}
+    h3 {{ margin: 1rem 0 .35rem; font-size: 1rem; font-weight: 650; }}
+    p + p, .table + p {{ margin-top: .75rem; }}
+    .intro p {{ font-size: 1.0625rem; }}
+    .intro p, .meta {{ color: var(--muted); }}
+    code, pre, time, .numeric {{ font-variant-numeric: tabular-nums; }}
+    code, pre {{ font-family: ui-monospace, monospace; }}
+    .table, pre {{ overflow-x: auto; }}
+    table {{ width: 100%; border-collapse: collapse; white-space: nowrap; font-size: .9375rem; }}
+    th, td {{ padding: .55rem .7rem; border-bottom: 1px solid var(--rule); text-align: left; }}
+    thead {{ color: var(--muted); }}
+    tbody th {{ font-weight: 500; }}
+    .numeric {{ text-align: right; }}
+    pre {{ border: 1px solid var(--rule); padding: .75rem; margin: 0; }}
 </style>
 </head>
-<body><main>
+<body>
+<a class="skip-link" href="#main-content">Skip to content</a>
 <header>
+<nav aria-label="Main navigation">
+<a href="https://kierangannon.net/">Kieran Gannon</a>
+<a href="#directory">Feeds</a>
+<a href="#ingestion">Ingestion</a>
+<a href="#methodology">Methodology</a>
+</nav>
+</header>
+<main id="main-content" tabindex="-1">
+<header class="intro">
 <h1>Cowrie IOC Feeds</h1>
 <p>{region} · Cowrie Hybrid SSH + Ollama/Docker Decoys</p>
 <p class="meta">Last updated <time datetime="{updated}">{updated}</time> · Latest closed UTC date <time datetime="{latest}">{latest}</time></p>
@@ -75,13 +128,13 @@ pre{{border:1px solid #23262c;padding:.75rem;overflow:auto;margin:.4rem 0 1rem}}
 </div>
 <p><a href="feeds/manifest.json">Download manifest.json</a></p>
 </section>
-<section>
+<section id="ingestion">
 <h2>Ingestion Examples</h2>
 <h3>curl</h3><pre><code>{curl}</code></pre>
 <h3>pfSense pfBlockerNG</h3><pre><code>{pfsense}</code></pre>
 <h3>jq</h3><pre><code>{jq}</code></pre>
 </section>
-<section>
+<section id="methodology">
 <h2>Methodology &amp; Hygiene</h2>
 <p>Feeds use closed UTC days. The pipeline excludes loopback and other non-global addresses, the sensor’s own address, validation sessions, and configured benign scanner ranges.</p>
 <p>IP indicators age out after 30 days. The 24-hour and seven-day blocklists require qualifying activity within their respective windows. Observed file hashes are retained permanently.</p>
