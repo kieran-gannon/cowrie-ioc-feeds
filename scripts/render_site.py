@@ -115,7 +115,7 @@ def render(manifest, output, base=None):
 <main id="main-content" tabindex="-1">
 <header class="intro">
 <h1>Cowrie IOC Feeds</h1>
-<p>{region} · Cowrie SSH in both regions · Ollama and Docker in Singapore</p>
+<p>{region} · Cowrie SSH and Docker API decoys in both regions · Ollama in Singapore</p>
 <p class="meta">Last updated <time datetime="{updated}">{updated}</time> · Latest closed UTC date <time datetime="{latest}">{latest}</time></p>
 </header>
 <section aria-labelledby="directory">
@@ -136,7 +136,7 @@ def render(manifest, output, base=None):
 </section>
 <section id="methodology">
 <h2>Methodology &amp; Hygiene</h2>
-<p>Singapore’s SSH sensor presents a Debian staging server with an NVIDIA Tesla T4. New York’s SSH sensor presents a general-purpose Debian build server. Both contribute observations to the same feed directory.</p>
+<p>Singapore’s SSH sensor presents a Debian staging server with an NVIDIA Tesla T4. New York’s SSH sensor presents a general-purpose Debian build server. Both SSH sensors contribute to the same feeds. The public Docker feed uses Singapore’s observations.</p>
 <p>Feeds use closed UTC days. The pipeline excludes loopback and other non-global addresses, the sensors’ own addresses, validation sessions, and configured benign scanner ranges.</p>
 <p>IP indicators age out after 30 days. The 24-hour and seven-day blocklists require qualifying activity within their respective windows. Observed file hashes are retained permanently.</p>
 <p>Hashes identify observed file transfers. Transfers marked incomplete are excluded from the hash feed. MalwareBazaar results indicate whether a hash is known to that service.</p>
