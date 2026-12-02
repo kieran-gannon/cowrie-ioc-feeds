@@ -157,10 +157,11 @@ def render_pages(reports, out_dir: Path, base=None) -> list[dict]:
 <p class="meta"><time datetime="{escape(report.date)}">{escape(report.date)}</time> · Daily Cowrie report</p>
 <h1>{escape(report.title)}</h1>
 <p class="summary">{escape(report.summary)}</p>
-{'' if report.reviewed else '<p class="badge">AI-generated · not human-reviewed</p>'}
+{('<p class="badge">Human-reviewed</p>' if report.reviewed else '<p class="badge">Made by Hermes Agent · DeepSeek V4.1 Flash · not human-reviewed</p>')}
 </header>
 {body_html(report)}
 <footer class="report-footer meta">
+<p>Written by Hermes Agent (DeepSeek V4.1 Flash) from deterministic metrics.</p>
 <p><a href="../#reports">All reports</a> · <a href="../">Feed index</a></p>
 </footer>
 </article>
@@ -186,7 +187,7 @@ def render_pages(reports, out_dir: Path, base=None) -> list[dict]:
                else "<p>No reports published yet.</p>")
     body = f"""<header class="intro">
 <h1>Daily Reports</h1>
-<p>LLM-drafted from the same sensor logs as the feeds. Every count is reproducible from the captured evidence; the prose is not human-reviewed.</p>
+<p>Written by Hermes Agent (DeepSeek V4.1 Flash) from the same sensor logs as the feeds. Every count is reproducible from the captured evidence; the prose is not human-reviewed.</p>
 </header>
 <section aria-labelledby="archive">
 <h2 id="archive">Archive</h2>

@@ -47,7 +47,7 @@ def render(manifest, output, base=None, reports=None):
         report_section = (
             '<section id="reports" aria-labelledby="reports">\n'
             '<h2 id="reports">Daily Reports</h2>\n'
-            '<p class="meta">LLM-drafted from the same sensor logs. Newest first.</p>\n'
+            '<p class="meta">Written by Hermes Agent (DeepSeek V4.1 Flash) from the same sensor logs. Newest first.</p>\n'
             f'<ul class="reports">\n{chr(10).join(report_rows)}\n</ul>\n'
             '<p><a href="reports/">All reports</a></p>\n'
             '</section>\n'
