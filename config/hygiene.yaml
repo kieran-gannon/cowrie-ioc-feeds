@@ -1,8 +1,12 @@
-sensor_region: Singapore
+sensor_region: Singapore and New York
 excluded_ips:
   - "127.0.0.1"
   - "::1"
   - "31.57.224.221"
+  - "45.45.219.202"
+  - "100.98.23.116"
+excluded_session_ids:
+  - "cowrie-ny-sensor-01:407a20c08b7b" # Deployment SSH probe
 excluded_filename_globs:
   - "DASHBOARD_VALIDATION_*.bin"
 drop_non_global_ips: true

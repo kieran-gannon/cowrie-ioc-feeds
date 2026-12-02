@@ -1,9 +1,28 @@
 import json
 
 from conftest import TARGET, emit
-from scripts.common import defang, empty_state
+from scripts.common import NY_SSH, defang, empty_state
 from scripts.export_feeds import export
 from scripts.extract_iocs import extract
+
+
+def test_incomplete_transfers_keep_url_but_do_not_publish_hash(tmp_path):
+    base = {"timestamp": f"{TARGET}T01:00:00Z", "src_ip": "45.142.212.21", "session": "test"}
+    emit(tmp_path, NY_SSH, TARGET, [
+        {**base, "eventid": "cowrie.session.file_upload", "partial": True, "shasum": "a" * 64},
+        {**base, "eventid": "cowrie.session.file_download", "truncated": True,
+         "shasum": "b" * 64, "url": "https://45.142.212.22/truncated"},
+        {**base, "eventid": "cowrie.session.file_upload", "capture_complete": False, "shasum": "c" * 64},
+        {**base, "eventid": "cowrie.session.file_upload", "capture_complete": True, "shasum": "d" * 64},
+    ])
+    state = empty_state()
+    extract(TARGET, tmp_path, state)
+    assert set(state["hashes"]) == {"d" * 64}
+    assert state["ips"][base["src_ip"]]["sample_hashes"] == ["d" * 64]
+    delivery = state["days"][str(TARGET)]["payload_delivery"]
+    assert len(delivery) == 1
+    assert next(iter(delivery.values()))["outcomes"] == ["attempted"]
+    assert next(iter(delivery.values()))["sha256"] == []
 
 
 def test_classification(sample, tmp_path):

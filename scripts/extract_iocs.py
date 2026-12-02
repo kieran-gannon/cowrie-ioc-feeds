@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from .common import ROOT, SERVICES, day, ip, read_state, stream_for, timestamp, urls, utc, write_json
+from .common import NY_SSH, ROOT, SERVICES, SSH_STREAMS, day, ip, read_state, stream_for, timestamp, urls, utc, write_json
 
 from .payload_delivery import command_delivery_urls, delivery_urls
 
@@ -99,10 +99,13 @@ def clean_events(directory, target, policy, scanners, stats):
         if when.date() != target or address in excluded or (policy["drop_non_global_ips"] and non_global):
             stats["excluded_noise"] += 1
             continue
-        session = string(event.get("session")) if stream == "cowrie-hybrid" else ""
+        session = string(event.get("session")) if stream in SSH_STREAMS else ""
+        # Preserve Singapore's historical session IDs in rolling state.
+        if session and stream == NY_SSH:
+            session = f"{stream}:{session}"
         artifact = event.get("validation") is True or (
-            stream == "cowrie-hybrid" and validation_artifact(event, policy["excluded_filename_globs"])
-        )
+            stream in SSH_STREAMS and validation_artifact(event, policy["excluded_filename_globs"])
+        ) or session in policy.get("excluded_session_ids", ())
         if artifact and session:
             blocked_sessions.add(session)
         candidates.append((stream, event, when, address, session, artifact))
@@ -118,11 +121,11 @@ def clean_events(directory, target, policy, scanners, stats):
 
 def signals(stream, event):
     event_id = string(event.get("eventid"))
-    command = stream == "cowrie-hybrid" and event_id in COMMAND and not (
+    command = stream in SSH_STREAMS and event_id in COMMAND and not (
         event_id == "cowrie.command.hybrid" and event.get("provenance") == "llm_simulated"
     )
     text = string(event.get("input")) if command else ""
-    transfer = stream == "cowrie-hybrid" and event_id in TRANSFER
+    transfer = stream in SSH_STREAMS and event_id in TRANSFER
     found_urls = urls(text) if FETCH.search(text) else set()
     if transfer:
         found_urls.update(urls(string(event.get("url"))))
@@ -149,7 +152,9 @@ def signals(stream, event):
         if create or privileged or host_bind:
             tags.add("docker-escape")
     digest = string(event.get("shasum"))
-    return command, tags, found_urls, digest.lower() if transfer and HEX64.fullmatch(digest) else None
+    incomplete = event.get("capture_complete") is False or event.get("partial") or event.get("truncated")
+    sha256 = digest.lower() if transfer and not incomplete and HEX64.fullmatch(digest) else None
+    return command, tags, found_urls, sha256
 
 
 def merge(table, key, incoming):
@@ -175,9 +180,9 @@ def classify(clean):
     banners = defaultdict(set)
     fingerprints = {}
     for stream, event, when, address, session in clean:
-        event_id = event.get("eventid") if stream == "cowrie-hybrid" else None
+        event_id = event.get("eventid") if stream in SSH_STREAMS else None
         session_key = (address, session)
-        if stream == "cowrie-hybrid" and session:
+        if stream in SSH_STREAMS and session:
             ip_sessions[address].add(session)
         command, tags, found_urls, sha256 = signals(stream, event)
         seen = utc(when)
@@ -186,7 +191,7 @@ def classify(clean):
         port = event.get("dst_port")
         merge(ips, address, {
             **times, "hit_count": 1, "high_confidence": bool(tags),
-            "sessionless_requests": int(stream != "cowrie-hybrid" and not session),
+            "sessionless_requests": int(stream not in SSH_STREAMS and not session),
             "services": [SERVICES[stream]], "tags": tags, "mitre": mitre,
             "ports": [port] if type(port) is int and 0 < port <= 65535 else [],
             "sample_urls_defanged": found_urls, "sample_hashes": [sha256] if sha256 else [],
@@ -197,7 +202,7 @@ def classify(clean):
             event.get("provenance") != "llm_simulated"
         ):
             listed_urls = set(delivery_urls(string(event.get("url"))))
-            if sha256 and not event.get("partial") and not event.get("truncated"):
+            if sha256:
                 status = "captured"
         elif command:
             listed_urls = set(command_delivery_urls(string(event.get("input")), public_only=True))

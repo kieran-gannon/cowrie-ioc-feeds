@@ -1,14 +1,14 @@
 # Cowrie IOC Feeds
 
-Daily indicators of compromise from a honeypot sensor hosted in **Singapore**. The sensor runs a Cowrie Hybrid SSH honeypot alongside Ollama and Docker API decoys.
+Daily indicators of compromise from honeypot sensors in **Singapore** and **New York**. Both run Cowrie SSH. Singapore also runs Ollama and Docker API decoys.
 
 [Browse the IOC feeds](https://kieran-gannon.github.io/cowrie-ioc-feeds/)
 
-## The sensor
+## The sensors
 
-The SSH decoy presents itself as a **Debian 13 staging server with an NVIDIA Tesla T4**. Its shell and virtual filesystem give visitors a consistent view of a Linux host that looks capable of running GPU workloads. The persona lets the sensor observe how attackers check for GPUs, look for existing workloads, and attempt to deploy miners.
+The Singapore SSH decoy presents itself as a **Debian 13 staging server with an NVIDIA Tesla T4**. Its shell and virtual filesystem give visitors a consistent view of a Linux host that looks capable of running GPU workloads. The persona lets the sensor observe how attackers check for GPUs, look for existing workloads, and attempt to deploy miners. New York presents a plain Debian build server. Observations from both sensors are merged into the same feeds.
 
-Cowrie's emulated shell handles supported commands first. For unsupported commands, a bounded LLM fallback can simulate terminal output. The fallback has no access to the underlying host shell. Telemetry distinguishes native emulation from model-generated responses, so simulated output stays separate from observed activity.
+Cowrie's emulated shell handles supported commands first. On the Singapore sensor, a bounded LLM fallback can simulate terminal output for unsupported commands. The fallback has no access to the underlying host shell. Telemetry distinguishes native emulation from model-generated responses, so simulated output stays separate from observed activity.
 
 The companion Ollama and Docker decoys record attempts to interact with inference and container APIs.
 

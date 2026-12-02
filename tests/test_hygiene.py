@@ -1,7 +1,7 @@
 import gzip
 
 from conftest import TARGET, emit
-from scripts.common import empty_state
+from scripts.common import NY_SSH, empty_state
 from scripts.extract_iocs import extract
 from scripts.export_feeds import export
 
@@ -42,3 +42,29 @@ def test_bad_gzip_and_partial_jsonl(tmp_path, capsys):
     assert state["ips"]["45.142.212.20"]["high_confidence"]
     assert state["days"][str(TARGET)]["hygiene"]["parse_errors"] == 3
     assert "warning: no docker-decoy logs" in capsys.readouterr().err
+
+
+def test_new_york_joins_existing_feed_with_sensor_scoped_sessions(tmp_path):
+    address = "45.142.212.21"
+    command = {
+        "src_ip": address, "session": "shared", "input": "nvidia-smi",
+        "eventid": "cowrie.command.input", "timestamp": f"{TARGET}T01:00:00Z",
+    }
+    emit(tmp_path, "cowrie-hybrid", TARGET, [command])
+    emit(tmp_path, NY_SSH, TARGET, [
+        command,
+        {**command, "session": "validation", "input": "touch DASHBOARD_VALIDATION_ny.bin"},
+        {**command, "session": "validation"},
+        {**command, "session": "407a20c08b7b"},
+        {**command, "src_ip": "45.45.219.202", "session": "self"},
+    ])
+    state = empty_state()
+    extract(TARGET, tmp_path, state)
+    assert state["sensor_region"] == "Singapore and New York"
+    assert set(state["ips"]) == {address}
+    row = state["ips"][address]
+    assert (row["hit_count"], row["session_count"]) == (2, 2)
+    assert row["services"] == ["cowrie-ssh"]
+    export(state, TARGET, tmp_path / "feeds")
+    feed = (tmp_path / "feeds/high-confidence-ips-7d.txt").read_text()
+    assert feed.splitlines().count(address) == 1

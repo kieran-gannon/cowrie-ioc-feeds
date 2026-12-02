@@ -24,12 +24,14 @@ def test_first_fetch_and_cross_midnight_batches(tmp_path):
     remote = drive()
     next_day = TARGET + timedelta(days=1)
     cowrie = batch("cowrie-hybrid", TARGET)
+    new_york = batch("cowrie-ny-sensor-01", next_day)
     docker = batch("docker-decoy", next_day)
     ollama = f"ollama-decoy-{TARGET}.jsonl.gz"
     remote.list = Mock(side_effect=[[], [
         {"id": "a", "name": cowrie}, {"id": "b", "name": docker},
         {"id": "c", "name": batch("ollama-decoy", next_day + timedelta(days=1))},
         {"id": "d", "name": ollama}, {"id": "e", "name": docker},
+        {"id": "f", "name": new_york},
     ]])
     remote.download = Mock()
     path = tmp_path / "state.json"
@@ -37,8 +39,10 @@ def test_first_fetch_and_cross_midnight_batches(tmp_path):
     assert read_state(path) == empty_state()
     assert {call.args[0]: call.args[1].name for call in remote.download.call_args_list} == {
         "a": f"cowrie-hybrid-{TARGET}-{cowrie}", "b": f"docker-decoy-{TARGET}-{docker}", "d": ollama,
+        "f": f"cowrie-ny-sensor-01-{TARGET}-{new_york}",
     }
     assert "docker-decoy-20261129T" in remote.list.call_args.args[0]
+    assert "cowrie-ny-sensor-01-20261129T" in remote.list.call_args.args[0]
 
 
 def test_processed_date_does_not_list_logs(tmp_path):

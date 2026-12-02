@@ -17,7 +17,9 @@ FILES = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 TOKEN = "https://oauth2.googleapis.com/token"
 ID = re.compile(r"[A-Za-z0-9_-]+")
-BATCH = re.compile(r"(cowrie-hybrid|ollama-decoy|docker-decoy)-(\d{8})T\d{6}Z-s\d{20}-o\d{12}-[0-9a-f]{16}\.jsonl\.gz")
+BATCH = re.compile(
+    "(" + "|".join(map(re.escape, SERVICES)) + r")-(\d{8})T\d{6}Z-s\d{20}-o\d{12}-[0-9a-f]{16}\.jsonl\.gz"
+)
 STATE_NAME = "ioc_state.json"
 
 
