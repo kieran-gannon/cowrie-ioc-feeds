@@ -6,10 +6,16 @@ import re
 from pathlib import Path
 
 from .common import escape, site_url
+from .theme import document
+
+REPORT_PATH = re.compile(r"reports/\d{4}-\d{2}-\d{2}\.html")
+FRONT_PAGE_REPORTS = 7
 
 
-def render(manifest, output, base=None):
+def render(manifest, output, base=None, reports=None):
     base = site_url(base or manifest.get("site_base_url"))
+    if reports is None:
+        reports = manifest.get("reports", ())
     repo = os.getenv("GITHUB_REPOSITORY", "kieran-gannon/cowrie-ioc-feeds")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("invalid GitHub repository name")
@@ -25,6 +31,28 @@ def render(manifest, output, base=None):
             f'<td><code title="{escape(digest)}">{escape(digest[:12])}…</code></td></tr>'
         )
     table = "\n".join(rows)
+
+    report_rows = []
+    for report in list(reports)[:FRONT_PAGE_REPORTS]:
+        path = report["path"]
+        if not REPORT_PATH.fullmatch(path):
+            raise ValueError("invalid report path")
+        report_rows.append(
+            f'<li><time datetime="{escape(report["date"])}">{escape(report["date"])}</time> '
+            f'<a href="{escape(path)}">{escape(report["title"])}</a>'
+            f'<p class="summary">{escape(report["summary"])}</p></li>'
+        )
+    report_section = ""
+    if report_rows:
+        report_section = (
+            '<section id="reports" aria-labelledby="reports">\n'
+            '<h2 id="reports">Daily Reports</h2>\n'
+            '<p class="meta">LLM-drafted from the same sensor logs. Newest first.</p>\n'
+            f'<ul class="reports">\n{chr(10).join(report_rows)}\n</ul>\n'
+            '<p><a href="reports/">All reports</a></p>\n'
+            '</section>\n'
+        )
+
     updated = escape(manifest["generated_at_utc"])
     latest = escape(manifest["latest_utc_date"])
     region = escape(manifest["sensor_region"])
@@ -37,83 +65,8 @@ def render(manifest, output, base=None):
     pfsense = escape(f"pfBlockerNG → IP → IPv4 or IPv6 → Add feed\nFormat: Auto\nSource: {blocklist}\nChoose the address family and update the feed.")
     jq = escape(f"curl -fsS '{base}/feeds/malware-hashes.json' |\n  jq -r '.items[] | select(.mb_status == \"found\") | .sha256'")
     issues = escape(f"https://github.com/{repo}/issues")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="canonical" href="{escape(base)}/">
-<title>Cowrie IOC Feeds</title>
-<style>
-    :root {{
-      color-scheme: light dark;
-      --background: #fafaf8;
-      --text: #202321;
-      --muted: #515953;
-      --rule: #dddeda;
-      --accent: #245a72;
-      font-family: system-ui, sans-serif;
-    }}
 
-    @media (prefers-color-scheme: dark) {{
-      :root {{
-        --background: #181b19;
-        --text: #edf0ea;
-        --muted: #b4bdb5;
-        --rule: #3b433d;
-        --accent: #96ccdf;
-      }}
-    }}
-
-    *, *::before, *::after {{ box-sizing: border-box; }}
-    html {{ background: var(--background); color: var(--text); }}
-    body {{ width: min(calc(100% - 2.5rem), 58rem); margin: 0 auto; line-height: 1.65; }}
-    a {{ color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .2em; }}
-    a:hover {{ text-decoration-thickness: 2px; }}
-    :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 4px; }}
-    .skip-link {{ position: absolute; top: .5rem; left: .5rem; padding: .5rem .75rem;
-                 background: var(--background); transform: translateY(-150%); }}
-    .skip-link:focus {{ transform: none; }}
-    nav {{ display: flex; flex-wrap: wrap; gap: 0 1.25rem; padding-block: 1rem;
-           border-bottom: 1px solid var(--rule); font-size: .9375rem; }}
-    nav a {{ display: inline-flex; align-items: center; min-height: 2.75rem;
-             color: var(--muted); text-decoration: none; }}
-    nav a:hover {{ text-decoration: underline; }}
-    .intro {{ padding-block: clamp(3rem, 9vw, 5.5rem); }}
-    section {{ border-top: 1px solid var(--rule); padding-block: 1.75rem;
-               scroll-margin-top: 1.5rem; }}
-    h1, h2, p {{ margin: 0; }}
-    h1 {{ margin-bottom: 1rem; font-size: clamp(2.5rem, 8vw, 4rem);
-          font-weight: 650; letter-spacing: -.045em; line-height: 1.1; }}
-    h2 {{ margin-bottom: .5rem; font-size: 1.125rem; font-weight: 650; line-height: 1.35; }}
-    h3 {{ margin: 1rem 0 .35rem; font-size: 1rem; font-weight: 650; }}
-    p + p, .table + p {{ margin-top: .75rem; }}
-    .intro p {{ font-size: 1.0625rem; }}
-    .intro p, .meta {{ color: var(--muted); }}
-    code, pre, time, .numeric {{ font-variant-numeric: tabular-nums; }}
-    code, pre {{ font-family: ui-monospace, monospace; }}
-    .table, pre {{ overflow-x: auto; }}
-    table {{ width: 100%; border-collapse: collapse; white-space: nowrap; font-size: .9375rem; }}
-    th, td {{ padding: .55rem .7rem; border-bottom: 1px solid var(--rule); text-align: left; }}
-    thead {{ color: var(--muted); }}
-    tbody th {{ font-weight: 500; }}
-    .numeric {{ text-align: right; }}
-    pre {{ border: 1px solid var(--rule); padding: .75rem; margin: 0; }}
-</style>
-</head>
-<body>
-<a class="skip-link" href="#main-content">Skip to content</a>
-<header>
-<nav aria-label="Main navigation">
-<a href="https://kierangannon.net/">Kieran Gannon</a>
-<a href="#directory">Feeds</a>
-<a href="#ingestion">Ingestion</a>
-<a href="#methodology">Methodology</a>
-</nav>
-</header>
-<main id="main-content" tabindex="-1">
-<header class="intro">
+    body = f"""<header class="intro">
 <h1>Cowrie IOC Feeds</h1>
 <p>{region} · Cowrie SSH and Docker API decoys in both regions · Ollama in Singapore</p>
 <p class="meta">Last updated <time datetime="{updated}">{updated}</time> · Latest closed UTC date <time datetime="{latest}">{latest}</time></p>
@@ -128,7 +81,7 @@ def render(manifest, output, base=None):
 </div>
 <p><a href="feeds/manifest.json">Download manifest.json</a></p>
 </section>
-<section id="ingestion">
+{report_section}<section id="ingestion">
 <h2>Ingestion Examples</h2>
 <h3>curl</h3><pre><code>{curl}</code></pre>
 <h3>pfSense pfBlockerNG</h3><pre><code>{pfsense}</code></pre>
@@ -143,9 +96,12 @@ def render(manifest, output, base=None):
 <p class="meta">{counts}</p>
 <p><a href="{issues}">Request false-positive removal on GitHub Issues</a></p>
 </section>
-</main></body>
-</html>
-""", encoding="utf-8", newline="\n")
+"""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        document(title="Cowrie IOC Feeds", canonical=f"{base}/", root="", body=body,
+                 reports=bool(report_rows)),
+        encoding="utf-8", newline="\n")
 
 
 def main():

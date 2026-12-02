@@ -3,12 +3,14 @@ import argparse
 import tempfile
 from pathlib import Path
 
-from .common import day, read_state, write_json, yesterday
+from .common import ROOT, day, read_state, write_json, yesterday
 from .enrich_hashes import enrich
 from .export_feeds import export, validate
 from .extract_iocs import extract
 from .fetch_drive import Drive
+from .render_reports import load as load_reports, render_pages
 from .render_site import render
+from .theme import write_css
 
 
 def main():
@@ -39,7 +41,11 @@ def main():
         if not args.skip_enrichment:
             enrich(state)
         manifest = export(state, args.date, args.out_dir / "feeds")
-        render(manifest, args.out_dir / "index.html")
+        reports = load_reports(ROOT / "reports")
+        manifest["reports"] = render_pages(reports, args.out_dir, manifest["site_base_url"])
+        write_json(args.out_dir / "feeds" / "manifest.json", manifest)
+        write_css(args.out_dir)
+        render(manifest, args.out_dir / "index.html", reports=manifest["reports"])
         validate(args.out_dir)
         write_json(args.state_path, state)
         if remote and not args.dry_run:
