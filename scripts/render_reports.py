@@ -176,7 +176,7 @@ def render_pages(reports, out_dir: Path, base=None) -> list[dict]:
 </article>
 """
         (pages / f"{report.date}.html").write_text(
-            document(title=f"{report.title} · Cowrie IOC Feeds",
+            document(title=f"{report.title} · Honeypot IOC Feeds",
                      canonical=f"{base}/reports/{report.date}.html",
                      root="../", body=article),
             encoding="utf-8", newline="\n",
@@ -204,7 +204,7 @@ def render_pages(reports, out_dir: Path, base=None) -> list[dict]:
 </section>
 """
     (pages / "index.html").write_text(
-        document(title="Daily Reports · Cowrie IOC Feeds", canonical=f"{base}/reports/",
+        document(title="Daily Reports · Honeypot IOC Feeds", canonical=f"{base}/reports/",
                  root="../", body=body, reports=True),
         encoding="utf-8", newline="\n",
     )

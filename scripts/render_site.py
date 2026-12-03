@@ -67,7 +67,7 @@ def render(manifest, output, base=None, reports=None):
     issues = escape(f"https://github.com/{repo}/issues")
 
     body = f"""<header class="intro">
-<h1>Cowrie IOC Feeds</h1>
+<h1>Honeypot IOC Feeds</h1>
 <p>{region} · Singapore GPU staging server · New York OpenWrt router</p>
 <p class="meta">Last updated <time datetime="{updated}">{updated}</time> · Latest closed UTC date <time datetime="{latest}">{latest}</time></p>
 </header>
@@ -99,7 +99,7 @@ def render(manifest, output, base=None, reports=None):
 """
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
-        document(title="Cowrie IOC Feeds", canonical=f"{base}/", root="", body=body,
+        document(title="Honeypot IOC Feeds", canonical=f"{base}/", root="", body=body,
                  reports=bool(report_rows)),
         encoding="utf-8", newline="\n")
 
