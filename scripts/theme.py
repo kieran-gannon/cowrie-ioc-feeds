@@ -58,6 +58,8 @@ CSS = """
     .numeric { text-align: right; }
     pre { border: 1px solid var(--rule); padding: .75rem; margin: 0; }
 
+    .table { max-width: 100%; -webkit-overflow-scrolling: touch; }
+
     .reports { list-style: none; margin: .75rem 0 0; padding: 0; }
     .reports li { padding-block: .9rem; border-bottom: 1px solid var(--rule); }
     .reports li:last-child { border-bottom: 0; }
@@ -75,7 +77,9 @@ CSS = """
     .report h2 { margin: 2.25rem 0 .5rem; font-size: 1.375rem; }
     .report h3 { margin: 1.5rem 0 .35rem; }
     .report p, .report ul, .report ol, .report blockquote, .report pre,
-    .report table { margin-top: .9rem; }
+    .report .table { margin-top: .9rem; }
+    .report p, .report li, .report td, .report th { overflow-wrap: anywhere; }
+    .report pre { max-width: 100%; }
     .report ul, .report ol { padding-left: 1.4rem; }
     .report li + li { margin-top: .35rem; }
     .report blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid var(--rule);
@@ -83,6 +87,12 @@ CSS = """
     .report table { white-space: normal; }
     .report code { overflow-wrap: anywhere; }
     .report-footer { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+
+    @media (max-width: 480px) {
+      body { width: calc(100% - 1.5rem); }
+      .report table { font-size: .875rem; }
+      .report th, .report td { padding: .45rem .5rem; }
+    }
 """
 
 

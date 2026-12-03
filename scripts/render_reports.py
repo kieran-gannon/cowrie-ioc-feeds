@@ -132,7 +132,16 @@ def body_html(report: Report) -> str:
                 raise BuildError(f"{report.date}: unsupported link scheme")
             if part.scheme in {"http", "https"}:
                 child.attrSet("rel", "noreferrer")
-    return parser.renderer.render(tokens, parser.options, {})
+    html = parser.renderer.render(tokens, parser.options, {})
+    # Wrap each table so wide tables scroll inside the article instead of
+    # widening the page on a phone.
+    parts = html.split("<table>")
+    wrapped = parts[0]
+    for index, part in enumerate(parts[1:], 1):
+        wrapped += (f'<div class="table" tabindex="0" role="region" '
+                    f'aria-label="Report table {index}"><table>')
+        wrapped += part.replace("</table>", "</table></div>", 1)
+    return wrapped
 
 
 def _list_items(reports, *, root):

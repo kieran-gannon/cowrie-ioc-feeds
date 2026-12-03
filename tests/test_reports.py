@@ -92,6 +92,17 @@ def test_pages_and_manifest_hash(tmp_path):
     assert "Outlaw key persistence" in page.read_text()
 
 
+def test_report_tables_scroll_inside_the_article(tmp_path):
+    directory = tmp_path / "reports"
+    directory.mkdir()
+    body = "## Heading\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n| C | D |\n|---|---|\n| 3 | 4 |"
+    write_report(directory, body=body)
+    entries = render_pages(load(directory), tmp_path / "dist", BASE)
+    page = (tmp_path / "dist" / entries[0]["path"]).read_text()
+    assert page.count('<div class="table"') == 2
+    assert page.count("</table></div>") == 2
+
+
 def test_archive_lists_every_report(tmp_path):
     directory = tmp_path / "reports"
     directory.mkdir()
