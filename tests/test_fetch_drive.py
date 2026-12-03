@@ -82,3 +82,21 @@ def test_list_uses_parent_and_page_token():
     assert list(remote.list("name = 'x'")) == [{"id": "archive-1", "name": "x"}]
     assert captured[0]["q"] == "'private-folder' in parents and trashed = false and (name = 'x')"
     assert captured[1]["pageToken"] == "p2"
+
+
+def test_verified_web_batch_names(tmp_path):
+    from datetime import date
+
+    names = [
+        "galah-ny-20261203T004521Z-s00000000001796258468-o000000000000-274e7047134620d7.jsonl.gz",
+        "web-decoy-20261203T175953Z-s02392728136788151585-o000004789893-705bfeba62ca13cd.jsonl.gz",
+        "web-decoy-app-20261203T152706Z-s00993391117116543304-o000000031852-a82d088e73956522.jsonl.gz",
+    ]
+    remote = drive()
+    remote.list = Mock(side_effect=[[], [{"id": str(i), "name": name} for i, name in enumerate(names)]])
+    remote.download = Mock()
+    target = date(2026, 12, 2)
+    remote.fetch(target, tmp_path / "logs", tmp_path / "state.json")
+    assert {call.args[1].name for call in remote.download.call_args_list} == {
+        f"{name.split('-2026', 1)[0]}-{target}-{name}" for name in names
+    }

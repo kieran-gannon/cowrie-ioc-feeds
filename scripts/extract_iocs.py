@@ -4,6 +4,7 @@ import gzip
 import zlib
 import json
 import re
+import shlex
 import sys
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
@@ -13,12 +14,13 @@ from pathlib import Path
 
 import yaml
 
-from .common import NY_SSH, ROOT, SERVICES, SSH_STREAMS, day, ip, read_state, stream_for, timestamp, urls, utc, write_json
+from .common import NY_SSH, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
 
-from .payload_delivery import command_delivery_urls, delivery_urls
+from .payload_delivery import command_delivery_urls, delivery_urls, is_shared_hosting
+from .web_events import normalize_web_event, web_delivery_urls
 
 GPU = re.compile(r"\b(nvidia-smi|lspci|nvcc|cuda|xmrig|t-rex|lolminer|torch\.cuda)\b", re.I)
-FETCH = re.compile(r"\b(curl|wget|tftp|scp)\b", re.I)
+FETCH = re.compile(r"\b(curl|wget|tftp|ftpget|scp)\b", re.I)
 TRANSFER = {"cowrie.session.file_download", "cowrie.session.file_upload"}
 COMMAND = {"cowrie.command.input", "cowrie.command.hybrid"}
 RULES = {
@@ -89,9 +91,11 @@ def clean_events(directory, target, policy, scanners, stats):
     candidates = []
     for stream, event in events(directory, target, stats):
         try:
+            if stream in WEB_STREAMS:
+                event = normalize_web_event(stream, event)
             when = timestamp(event.get("timestamp"))
             address = ip(event.get("src_ip"))
-        except (ValueError, OverflowError):
+        except (ValueError, OverflowError, TypeError, KeyError, OSError):
             stats["excluded_noise"] += 1
             continue
         non_global = (not address.is_global or address.is_multicast or address.is_reserved
@@ -106,6 +110,12 @@ def clean_events(directory, target, policy, scanners, stats):
         artifact = event.get("validation") is True or (
             stream in SSH_STREAMS and validation_artifact(event, policy["excluded_filename_globs"])
         ) or session in policy.get("excluded_session_ids", ())
+        if stream in WEB_STREAMS:
+            patterns = policy.get("excluded_web_user_agents", {}).get(stream, ())
+            artifact = artifact or any(
+                fnmatchcase(agent.lower(), pattern.lower())
+                for agent in event["headers"].get("user-agent", ()) for pattern in patterns
+            ) or validation_artifact(event, policy["excluded_filename_globs"])
         if artifact and session:
             blocked_sessions.add(session)
         candidates.append((stream, event, when, address, session, artifact))
@@ -119,21 +129,21 @@ def clean_events(directory, target, policy, scanners, stats):
             yield stream, event, when, str(address), session
 
 
-def signals(stream, event):
+def signals(stream, event, *, excluded_ips=None):
     event_id = string(event.get("eventid"))
     command = stream in SSH_STREAMS and event_id in COMMAND and not (
         event_id == "cowrie.command.hybrid" and event.get("provenance") == "llm_simulated"
     )
     text = string(event.get("input")) if command else ""
-    transfer = stream in SSH_STREAMS and event_id in TRANSFER
-    found_urls = urls(text) if FETCH.search(text) else set()
-    if transfer:
-        found_urls.update(urls(string(event.get("url"))))
+    transfer = (stream in SSH_STREAMS and event_id in TRANSFER
+                and event.get("provenance") != "llm_simulated")
+    transfer_url = string(event.get("url")) if transfer else ""
+    listed_urls = set(command_delivery_urls(text, public_only=True, excluded_ips=excluded_ips)) if FETCH.search(text) else set()
+    if transfer_url:
+        listed_urls.update(delivery_urls(transfer_url, excluded_ips=excluded_ips))
     tags = set()
     if GPU.search(text):
         tags.add("gpu-lure")
-    if transfer or found_urls:
-        tags.add("payload-fetch")
     path = string(event.get("path")).partition("?")[0].lower()
     if stream == "ollama-decoy" and (path in {"/api/generate", "/api/chat"}
                                      or event.get("rate_limited") is True):
@@ -142,6 +152,15 @@ def signals(stream, event):
         deployment = event.get("deployment")
         if not isinstance(deployment, dict):
             deployment = {}
+        for field in ("Cmd", "Entrypoint", "Env"):
+            value = deployment.get(field)
+            parts = [string(part) for part in value] if isinstance(value, list) else [string(value)]
+            if field == "Env":
+                candidates = [re.sub(r"^[A-Za-z_][A-Za-z_0-9]*=", "", part) for part in parts]
+            else:
+                candidates = [shlex.join(parts) if isinstance(value, list) else parts[0]]
+            for candidate in candidates:
+                listed_urls.update(command_delivery_urls(candidate, public_only=True, excluded_ips=excluded_ips))
         bind_lists = (event.get("binds"), deployment.get("Binds"))
         host_bind = any(string(bind).startswith("/:/")
                         for binds in bind_lists if isinstance(binds, list) for bind in binds)
@@ -151,10 +170,15 @@ def signals(stream, event):
         )
         if create or privileged or host_bind:
             tags.add("docker-escape")
+    if stream in WEB_STREAMS:
+        listed_urls.update(web_delivery_urls(event, excluded_ips=excluded_ips))
+    # Ollama request paths can carry behavioral signals. Prompt text is never inspected.
+    if listed_urls or (transfer and not transfer_url):
+        tags.add("payload-fetch")
     digest = string(event.get("shasum"))
     incomplete = event.get("capture_complete") is False or event.get("partial") or event.get("truncated")
     sha256 = digest.lower() if transfer and not incomplete and HEX64.fullmatch(digest) else None
-    return command, tags, found_urls, sha256
+    return command, tags, listed_urls, sha256
 
 
 def merge(table, key, incoming):
@@ -172,7 +196,7 @@ def merge(table, key, incoming):
             row[field] = sorted(set(row.get(field, ())) | set(value))
 
 
-def classify(clean):
+def classify(clean, *, excluded_ips=None):
     ips, hashes, hassh, delivery = {}, {}, {}, {}
     ip_sessions = defaultdict(set)
     auth = {}
@@ -184,7 +208,8 @@ def classify(clean):
         session_key = (address, session)
         if stream in SSH_STREAMS and session:
             ip_sessions[address].add(session)
-        command, tags, found_urls, sha256 = signals(stream, event)
+        command, tags, listed_urls, sha256 = signals(stream, event, excluded_ips=excluded_ips)
+        found_urls = {url for _, url in listed_urls}
         seen = utc(when)
         times = {"first_seen_utc": seen, "last_seen_utc": seen}
         mitre = {technique for tag in tags for technique in RULES[tag]}
@@ -196,19 +221,11 @@ def classify(clean):
             "ports": [port] if type(port) is int and 0 < port <= 65535 else [],
             "sample_urls_defanged": found_urls, "sample_hashes": [sha256] if sha256 else [],
         })
-        listed_urls = set()
-        status = "attempted"
-        if event_id in ("cowrie.session.file_download", "cowrie.session.file_download.failed") and (
-            event.get("provenance") != "llm_simulated"
-        ):
-            listed_urls = set(delivery_urls(string(event.get("url"))))
-            if sha256:
-                status = "captured"
-        elif command:
-            listed_urls = set(command_delivery_urls(string(event.get("input")), public_only=True))
+        status = "captured" if sha256 and event_id == "cowrie.session.file_download" else "attempted"
         for host, url in listed_urls:
             merge(delivery, url, {
-                **times, "outcomes": [status], "hosts": [host],
+                **times, "outcomes": [status], "hosts": [host], "services": [SERVICES[stream]],
+                "shared_hosting": is_shared_hosting(host),
                 "sha256": [sha256] if status == "captured" else [],
                 "sessions": [session] if session else [],
             })
@@ -266,7 +283,10 @@ def extract(target, log_dir, state, config=HYGIENE, allowlist=ALLOWLIST, force=F
         return False
     settings, scanners = load_policy(config, allowlist)
     stats = dict.fromkeys(("raw_events", "excluded_noise", "excluded_benign_scanners", "parse_errors"), 0)
-    ips, hashes, hassh, delivery = classify(clean_events(log_dir, target, settings, scanners, stats))
+    ips, hashes, hassh, delivery = classify(
+        clean_events(log_dir, target, settings, scanners, stats),
+        excluded_ips={ip(value) for value in settings["excluded_ips"]},
+    )
     state["days"][date_key] = {"ips": ips, "hashes": hashes, "hassh": hassh,
                                "payload_delivery": delivery, "hygiene": stats}
     state["processed_dates"] = sorted(state["days"])

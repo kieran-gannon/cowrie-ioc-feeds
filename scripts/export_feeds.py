@@ -99,9 +99,11 @@ def export(state, target, out_dir, *, now=None, base=None):
     structured("payload-delivery-7d", 7, [
         {"host_defanged": row["hosts"][0], "url_defanged": url,
          "first_seen_utc": row["first_seen_utc"], "last_seen_utc": row["last_seen_utc"],
-         "session_count": len(row["sessions"]), "outcomes": row["outcomes"], "sha256": row["sha256"]}
+         "session_count": len(row["sessions"]), "outcomes": row["outcomes"], "sha256": row["sha256"],
+         "services": row.get("services", []),
+         "shared_hosting": row.get("shared_hosting", False)}
         for url, row in sorted(delivery.items())
-    ], "host_defanged url_defanged first_seen_utc last_seen_utc session_count outcomes sha256".split())
+    ], "host_defanged url_defanged first_seen_utc last_seen_utc session_count outcomes sha256 services shared_hosting".split())
 
     hashes = window_rows(state, target, "hashes")
     rows = []

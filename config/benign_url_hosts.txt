@@ -1,0 +1,26 @@
+# IP lookup and HTTP diagnostic hosts excluded from passive payload evidence.
+ipinfo.io
+ifconfig.me
+icanhazip.com
+api.ipify.org
+ident.me
+checkip.amazonaws.com
+httpbin.org
+ip-api.com
+ipecho.net
+
+# Package repositories, benign infrastructure, and sensor-owned domains.
+archive.ubuntu.com
+security.ubuntu.com
+deb.debian.org
+pypi.org
+files.pythonhosted.org
+registry.npmjs.org
+docker.io
+registry-1.docker.io
+hub.docker.com
+ollama.com
+huggingface.co
+cloudflare.com
+google.com
+kierangannon.net

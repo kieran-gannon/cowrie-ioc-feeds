@@ -11,3 +11,7 @@ excluded_filename_globs:
   - "DASHBOARD_VALIDATION_*.bin"
 drop_non_global_ips: true
 max_prompt_preview_chars: 160
+excluded_web_user_agents:
+  galah-ny:
+    - "NY-LuCI-validation*"
+    - "NYC-cutover-validation*"

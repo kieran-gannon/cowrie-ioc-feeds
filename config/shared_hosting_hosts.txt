@@ -1,0 +1,10 @@
+# Shared infrastructure can host payloads. A specific path is required.
+github.com
+raw.githubusercontent.com
+gist.githubusercontent.com
+pastebin.com
+paste.ee
+cdn.discordapp.com
+transfer.sh
+bit.ly
+tinyurl.com

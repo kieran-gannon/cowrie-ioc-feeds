@@ -13,9 +13,15 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 NY_SSH = "cowrie-ny-sensor-01"
 SSH_STREAMS = frozenset({"cowrie-hybrid", NY_SSH})
+WEB_STREAMS = frozenset({"galah-ny", "web-decoy", "web-decoy-app"})
 SERVICES = {"cowrie-hybrid": "cowrie-ssh", NY_SSH: "cowrie-ssh",
-            "ollama-decoy": "ollama-decoy", "docker-decoy": "docker-decoy"}
-URL = re.compile(r"""(?i)\b(?:https?|ftp)://[^\s<>"'`|;$(){}&\\]+""")
+            "ollama-decoy": "ollama-decoy", "docker-decoy": "docker-decoy",
+            **{stream: stream for stream in sorted(WEB_STREAMS)}}
+BATCH = re.compile(
+    "(" + "|".join(map(re.escape, SERVICES))
+    + r")-(\d{8})T\d{6}Z-s\d{20}-o\d{12}-[0-9a-f]{16}\.jsonl\.gz"
+)
+URL = re.compile(r"""(?i)\b(?:https?|ftp|tftp)://[^\s<>"'`|;$(){}&\\]+""")
 DEFAULT_SITE = "https://kieran-gannon.github.io/cowrie-ioc-feeds"
 
 
@@ -66,8 +72,8 @@ def defang(value):
     else:
         host = hostport.partition(":")[0]
     left, dot, right = host.rpartition(".")
-    safe_host = f"{left}[.]{right}" if dot else host
-    return {"http": "hxxp", "https": "hxxps", "ftp": "fxp"}[scheme.lower()] + "://" + safe_host + hostport[len(host):] + rest[len(authority):]
+    safe_host = f"{left}[.]{right}" if dot and "[.]" not in host else host
+    return {"http": "hxxp", "https": "hxxps", "ftp": "fxp", "tftp": "tftp"}[scheme.lower()] + "://" + safe_host + hostport[len(host):] + rest[len(authority):]
 
 
 def trim_url(value):
@@ -121,6 +127,9 @@ def write_json(path, value):
 
 
 def stream_for(filename, target):
+    if match := BATCH.fullmatch(filename):
+        stamps = {value.strftime("%Y%m%d") for value in (target, target + timedelta(days=1))}
+        return match[1] if match[2] in stamps else None
     return next((prefix for prefix in SERVICES if
                  filename.startswith(f"{prefix}-{target}") and
                  filename.endswith((".jsonl", ".jsonl.gz"))), None)
