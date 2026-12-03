@@ -57,6 +57,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+      - name: Sync VirusTotal collection
+        continue-on-error: true
+        env:
+          VT_COLLECTION_API_KEY: ${{ secrets.VT_COLLECTION_API_KEY }}
+          VT_COLLECTION_ID: 11eaee160ed42d36db8e847c1dfd08d724db4c1d76529bb3e4f78c503cb22db6
+        run: python3 -m scripts.sync_vt_collection
   deploy:
     runs-on: ubuntu-latest
     needs: build
