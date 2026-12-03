@@ -131,7 +131,8 @@ def body_html(report: Report) -> str:
             if part.scheme and part.scheme not in {"http", "https", "mailto"}:
                 raise BuildError(f"{report.date}: unsupported link scheme")
             if part.scheme in {"http", "https"}:
-                child.attrSet("rel", "noreferrer")
+                child.attrSet("target", "_blank")
+                child.attrSet("rel", "noopener noreferrer")
     html = parser.renderer.render(tokens, parser.options, {})
     # Wrap each table so wide tables scroll inside the article instead of
     # widening the page on a phone.

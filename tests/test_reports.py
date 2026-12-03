@@ -103,6 +103,16 @@ def test_report_tables_scroll_inside_the_article(tmp_path):
     assert page.count("</table></div>") == 2
 
 
+def test_external_links_open_safely(tmp_path):
+    directory = tmp_path / "reports"
+    directory.mkdir()
+    write_report(directory, body='## Sources\n\n1. [Advisory](https://example.org/advisory)')
+    entries = render_pages(load(directory), tmp_path / "dist", BASE)
+    page = (tmp_path / "dist" / entries[0]["path"]).read_text()
+    assert ('<a href="https://example.org/advisory" target="_blank" '
+            'rel="noopener noreferrer">Advisory</a>') in page
+
+
 def test_archive_lists_every_report(tmp_path):
     directory = tmp_path / "reports"
     directory.mkdir()
