@@ -113,7 +113,10 @@ def read_state(path):
     if not path.exists():
         return empty_state()
     state = json.loads(path.read_text(encoding="utf-8"))
-    if state.get("schema_version") != "1.0" or not isinstance(state.get("days"), dict):
+    if (not isinstance(state, dict) or state.get("schema_version") != "1.0"
+            or not isinstance(state.get("processed_dates"), list)
+            or any(not isinstance(state.get(field), dict)
+                   for field in ("days", "ips", "hashes", "hassh", "enrichment_cache"))):
         raise ValueError("unsupported IOC state format")
     return state
 
@@ -125,6 +128,8 @@ def write_json(path, value):
         try:
             json.dump(value, handle, indent=2, sort_keys=True, ensure_ascii=True)
             handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
             handle.close()
             temp.replace(path)
         finally:

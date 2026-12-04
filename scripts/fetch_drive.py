@@ -5,8 +5,12 @@ import json
 import os
 import re
 import sys
+import tempfile
+import time
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import requests
@@ -18,6 +22,27 @@ UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 TOKEN = "https://oauth2.googleapis.com/token"
 ID = re.compile(r"[A-Za-z0-9_-]+")
 STATE_NAME = "ioc_state.json"
+BACKUP_NAME = "ioc_state.prev.json"
+DRIVE_ATTEMPTS = 4
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+def retry_wait(response, attempt):
+    retry_after = response.headers.get("Retry-After") if response is not None else None
+    if retry_after:
+        try:
+            delay = int(retry_after)
+        except ValueError:
+            try:
+                delay = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
+            except (ValueError, TypeError, OverflowError):
+                delay = 2 ** attempt
+        return min(30, max(0, delay))
+    return 2 ** attempt
+
+
+class StateIntegrityError(ValueError):
+    """The downloaded state cannot be used to build a feed."""
 
 
 class Drive:
@@ -30,28 +55,77 @@ class Drive:
         if not all(credentials.get(key) for key in fields):
             raise ValueError("DRIVE_OAUTH_JSON is missing OAuth credentials")
         self.session = requests.Session()
-        try:
-            response = self.session.post(TOKEN, timeout=30, allow_redirects=False,
-                                         data={"grant_type": "refresh_token",
-                                               **{key: credentials[key] for key in fields}})
-            if response.status_code != 200:
-                raise ValueError("token rejected")
-            self.session.headers["Authorization"] = "Bearer " + response.json()["access_token"]
-        except (requests.RequestException, KeyError, ValueError):
-            raise RuntimeError("Google Drive OAuth refresh failed") from None
+        self.credentials = {key: credentials[key] for key in fields}
+        self.refresh_lock = Lock()
+        self.token = None
+        self.refresh(None)
+
+    def refresh(self, previous):
+        with self.refresh_lock:
+            if self.token != previous:
+                return
+            for attempt in range(DRIVE_ATTEMPTS):
+                response = None
+                try:
+                    response = self.session.post(
+                        TOKEN, timeout=30, allow_redirects=False,
+                        data={"grant_type": "refresh_token", **self.credentials},
+                    )
+                    if response.status_code == 200:
+                        token = response.json()["access_token"]
+                        if not isinstance(token, str) or not token:
+                            break
+                        self.token = token
+                        return
+                    if response.status_code not in RETRYABLE_STATUS:
+                        break
+                except (KeyError, ValueError):
+                    break
+                except requests.RequestException:
+                    pass
+                finally:
+                    if response is not None:
+                        response.close()
+                if attempt + 1 < DRIVE_ATTEMPTS:
+                    time.sleep(retry_wait(response, attempt))
+            raise RuntimeError("Google Drive OAuth refresh failed")
 
     def request(self, method, url, **kwargs):
-        try:
-            response = self.session.request(method, url, timeout=60, allow_redirects=False, **kwargs)
-            if not 200 <= response.status_code < 300:
-                raise RuntimeError(f"Google Drive {method} failed (HTTP {response.status_code})")
-            return response
-        except requests.RequestException:
-            raise RuntimeError(f"Google Drive {method} request failed") from None
+        headers = dict(kwargs.pop("headers", {}))
+        body = kwargs.get("data")
+        offset = body.tell() if hasattr(body, "tell") else None
+        refreshed = False
+        for attempt in range(DRIVE_ATTEMPTS + 1):
+            token = self.token
+            if offset is not None:
+                body.seek(offset)
+            response = None
+            try:
+                response = self.session.request(
+                    method, url, timeout=60, allow_redirects=False,
+                    headers={**headers, "Authorization": "Bearer " + token}, **kwargs,
+                )
+            except requests.RequestException:
+                if method not in {"GET", "PATCH"} or attempt >= DRIVE_ATTEMPTS - 1:
+                    raise RuntimeError(f"Google Drive {method} request failed") from None
+            if response is not None:
+                code = response.status_code
+                if 200 <= code < 300:
+                    return response
+                response.close()
+                if code == 401 and not refreshed:
+                    self.refresh(token)
+                    refreshed = True
+                    continue
+                # A create can have committed despite a transient response.
+                if method not in {"GET", "PATCH"} or code not in RETRYABLE_STATUS or attempt >= DRIVE_ATTEMPTS - 1:
+                    raise RuntimeError(f"Google Drive {method} failed (HTTP {code})")
+            time.sleep(retry_wait(response, attempt))
+        raise RuntimeError(f"Google Drive {method} retry limit reached")
 
     def list(self, condition):
         params = {"q": f"'{self.folder}' in parents and trashed = false and ({condition})",
-                  "pageSize": 1000, "fields": "nextPageToken,incompleteSearch,files(id,name)",
+                  "pageSize": 1000, "fields": "nextPageToken,incompleteSearch,files(id,name,size,md5Checksum)",
                   "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}
         while True:
             page = self.request("GET", FILES, params=params).json()
@@ -65,30 +139,86 @@ class Drive:
                 break
             params["pageToken"] = page["nextPageToken"]
 
-    def state_file(self):
-        found = list(self.list(f"name = '{STATE_NAME}'"))
+    def state_file(self, name=STATE_NAME):
+        found = list(self.list(f"name = '{name}'"))
         if len(found) > 1:
-            raise RuntimeError("multiple ioc_state.json files in the Drive folder")
+            raise RuntimeError(f"multiple {name} files in the Drive folder")
         return found[0]["id"] if found else None
 
-    def download(self, file_id, path):
+    def download(self, file_id, path, metadata=None):
         path.parent.mkdir(parents=True, exist_ok=True)
-        with self.request("GET", f"{FILES}/{file_id}", stream=True,
-                          params={"alt": "media", "supportsAllDrives": "true"}) as response:
-            with path.open("wb") as output:
-                for chunk in response.iter_content(128 * 1024):
-                    output.write(chunk)
+        for attempt in range(DRIVE_ATTEMPTS):
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+                pending = Path(output.name)
+            try:
+                digest = hashlib.md5(usedforsecurity=False) if metadata else None
+                size = 0
+                with self.request("GET", f"{FILES}/{file_id}", stream=True,
+                                  params={"alt": "media", "supportsAllDrives": "true"}) as response:
+                    with pending.open("wb") as output:
+                        for chunk in response.iter_content(128 * 1024):
+                            output.write(chunk)
+                            size += len(chunk)
+                            if digest is not None:
+                                digest.update(chunk)
+                if digest is not None and (
+                    metadata["size"] != str(size) or metadata["md5Checksum"] != digest.hexdigest()
+                ):
+                    if attempt + 1 == DRIVE_ATTEMPTS:
+                        raise StateIntegrityError("Google Drive file integrity check failed")
+                    time.sleep(2 ** attempt)
+                    continue
+                pending.replace(path)
+                return
+            except requests.RequestException:
+                if attempt + 1 == DRIVE_ATTEMPTS:
+                    raise RuntimeError("Google Drive download stream failed") from None
+                time.sleep(2 ** attempt)
+            finally:
+                pending.unlink(missing_ok=True)
 
-    def fetch(self, target, directory, state_path, *, skip_processed=False):
+    def read_remote_state(self, file_id, path):
+        with self.request("GET", f"{FILES}/{file_id}", params={
+            "fields": "size,md5Checksum", "supportsAllDrives": "true",
+        }) as response:
+            metadata = response.json()
+        with tempfile.TemporaryDirectory(dir=path.parent) as work:
+            candidate = Path(work) / "state.json"
+            self.download(file_id, candidate)
+            with candidate.open("rb") as body:
+                digest = hashlib.file_digest(body, lambda: hashlib.md5(usedforsecurity=False)).hexdigest()
+            if (metadata.get("size") != str(candidate.stat().st_size)
+                    or metadata.get("md5Checksum") != digest):
+                raise StateIntegrityError("Google Drive state integrity check failed")
+            try:
+                read_state(candidate)
+            except (ValueError, UnicodeError, RecursionError) as error:
+                raise StateIntegrityError("Google Drive state is invalid") from error
+            candidate.replace(path)
+
+    def fetch_state(self, state_path):
+        state_path.parent.mkdir(parents=True, exist_ok=True)
         if file_id := self.state_file():
-            self.download(file_id, state_path)
+            try:
+                self.read_remote_state(file_id, state_path)
+            except StateIntegrityError:
+                backup = self.state_file(BACKUP_NAME)
+                if backup is None:
+                    raise
+                self.read_remote_state(backup, state_path)
+                print("Google Drive primary state failed integrity; using the verified previous copy.",
+                      file=sys.stderr)
         else:
             print("Google Drive state missing; initializing v1 state", file=sys.stderr)
             write_json(state_path, empty_state())
-        state = read_state(state_path)
-        if skip_processed and target.isoformat() in state["processed_dates"]:
-            return
+        return read_state(state_path)
 
+    def fetch(self, target, directory, state_path, *, skip_processed=False):
+        state = self.fetch_state(state_path)
+        if not skip_processed or target.isoformat() not in state["processed_dates"]:
+            self.fetch_logs(target, directory)
+
+    def fetch_logs(self, target, directory):
         # Exporters name a batch by capture time. Include next-day batches
         # across midnight, then let extraction filter individual event dates.
         stamp_days = {value.strftime("%Y%m%d") for value in (target, target + timedelta(days=1))}
@@ -111,19 +241,40 @@ class Drive:
                 continue
             seen.add(name)
             subdir = hashlib.sha256(file["id"].encode()).hexdigest()
-            downloads.append((file["id"], directory / subdir / staged))
+            archive_path = directory / subdir / staged
+            if {"size", "md5Checksum"} <= file.keys():
+                downloads.append((file["id"], archive_path, file))
+            else:
+                downloads.append((file["id"], archive_path))
         print(f"Google Drive: downloading {len(downloads)} batches for {target}", flush=True)
         with ThreadPoolExecutor(max_workers=6) as pool:
             results = pool.map(lambda batch: self.download(*batch), downloads)
             for number, _ in enumerate(results, 1):
                 if number % 100 == 0 or number == len(downloads):
                     print(f"Google Drive: downloaded {number}/{len(downloads)} batches", flush=True)
+        return len(downloads)
 
     def upload(self, path):
         if not path.is_file():
             raise FileNotFoundError(path)
         read_state(path)
         if file_id := self.state_file():
+            with tempfile.TemporaryDirectory() as work:
+                previous = Path(work) / STATE_NAME
+                try:
+                    self.read_remote_state(file_id, previous)
+                except StateIntegrityError:
+                    backup = self.state_file(BACKUP_NAME)
+                    if backup is None:
+                        raise
+                    self.read_remote_state(backup, previous)
+                else:
+                    if previous.read_bytes() != path.read_bytes():
+                        self.write_remote_state(previous, self.state_file(BACKUP_NAME), BACKUP_NAME)
+        self.write_remote_state(path, file_id, STATE_NAME)
+
+    def write_remote_state(self, path, file_id, name):
+        if file_id:
             with path.open("rb") as body:
                 self.request("PATCH", f"{UPLOAD}/{file_id}", data=body,
                              headers={"Content-Type": "application/json"},
@@ -132,7 +283,7 @@ class Drive:
             # Drive expects multipart/related for metadata plus initial content.
             data = path.read_bytes()
             boundary = "cowrie-" + hashlib.sha256(data).hexdigest()
-            metadata = json.dumps({"name": STATE_NAME, "parents": [self.folder],
+            metadata = json.dumps({"name": name, "parents": [self.folder],
                                    "mimeType": "application/json"}).encode()
             delimiter = f"--{boundary}".encode()
             body = (delimiter + b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"

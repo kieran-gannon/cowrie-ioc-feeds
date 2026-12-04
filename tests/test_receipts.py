@@ -179,3 +179,15 @@ def test_redis_inline_receipt_from_drive_to_site(tmp_path):
     assert "<code>source_types</code>" in methodology
     assert html.count('<tr><th scope="row">') == len(manifest["feeds"])
     assert "redis-abusers-7d" not in html
+
+
+def test_redis_inline_validation_artifact_without_flag(tmp_path):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    base = receipt(eventid="cowrie.payload.capture", source_type="redis-inline",
+                   capture_status="complete", size_bytes=64, defanged_url=None)
+    save(logs, SG, [{**base, "filename": "DASHBOARD_VALIDATION_fixture.bin"}])
+    state = empty_state()
+    assert extract(TARGET, logs, state)
+    assert state["hashes"] == {}
+    assert state["ips"] == {}

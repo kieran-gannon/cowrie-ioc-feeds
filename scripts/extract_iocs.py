@@ -70,6 +70,7 @@ def events(directory, target, stats):
             continue
         seen.add(stream)
         opener = gzip.open if path.suffix == ".gz" else open
+        recovered = 0
         try:
             with opener(path, "rb") as handle:
                 for number, line in enumerate(handle, 1):
@@ -84,10 +85,12 @@ def events(directory, target, stats):
                         stats["parse_errors"] += 1
                         print(f"{stream} {target} line {number}: malformed JSON", file=sys.stderr)
                         continue
+                    recovered += 1
                     yield stream, event
         except (OSError, EOFError, zlib.error):
             stats["parse_errors"] += 1
-            print(f"{stream} {target}: unreadable log data", file=sys.stderr)
+            print(f"{stream} {target}: unreadable archive {path.name} after {recovered} records",
+                  file=sys.stderr)
     for stream in sorted(SERVICES.keys() - seen):
         print(f"warning: no {stream} logs for {target}", file=sys.stderr)
 
@@ -121,6 +124,11 @@ def receipt_urls(event, excluded_ips):
 
 
 def receipt_is_valid(event, policy):
+    fields = [unquote(string(event.get(field))) for field in
+              ("url", "final_url", "defanged_url", "filename", "outfile", "path")]
+    if any("DASHBOARD_VALIDATION_" in value.upper()
+           or validation_artifact({"url": value}, policy["excluded_filename_globs"]) for value in fields):
+        return False
     if event.get("source_type") == "redis-inline" or event.get("eventid") == "cowrie.payload.capture":
         return (
             event.get("eventid") == "cowrie.payload.capture"
@@ -132,10 +140,7 @@ def receipt_is_valid(event, policy):
     if (event.get("eventid") not in (None, "cowrie.payload.fetch") or event.get("error")
             or not HEX64.fullmatch(string(event.get("sha256")))):
         return False
-    fields = {field: unquote(string(event.get(field))) for field in ("url", "final_url", "defanged_url")}
-    return (not any("DASHBOARD_VALIDATION_" in value.upper() for value in fields.values())
-            and not any(validation_artifact({"url": value}, policy["excluded_filename_globs"])
-                        for value in fields.values()))
+    return True
 
 
 def clean_events(directory, target, policy, scanners, stats):
