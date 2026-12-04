@@ -25,7 +25,7 @@ BATCH = re.compile(
     + r")-(\d{8})T\d{6}Z-s\d{20}-o\d{12}-[0-9a-f]{16}\.jsonl\.gz"
 )
 URL = re.compile(r"""(?i)\b(?:https?|ftp|tftp)://[^\s<>"'`|;$(){}&\\]+""")
-DEFAULT_SITE = "https://kieran-gannon.github.io/cowrie-ioc-feeds"
+DEFAULT_SITE = "https://feeds.kierangannon.net"
 
 
 def day(value):

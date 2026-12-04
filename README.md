@@ -2,7 +2,7 @@
 
 Daily indicators of compromise from honeypot sensors in **Singapore** and **New York**. Both run Cowrie SSH. Singapore also runs Docker and Ollama API decoys. New York emulates an OpenWrt router with BusyBox, Cowrie Telnet, and a Galah LuCI web decoy.
 
-[Browse the IOC feeds](https://kieran-gannon.github.io/cowrie-ioc-feeds/)
+[Browse the IOC feeds](https://feeds.kierangannon.net/)
 
 ## The sensors
 

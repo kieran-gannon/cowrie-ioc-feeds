@@ -179,7 +179,7 @@ def render_pages(reports, out_dir: Path, base=None) -> list[dict]:
         (pages / f"{report.date}.html").write_text(
             document(title=f"{report.title} · Honeypot IOC Feeds",
                      canonical=f"{base}/reports/{report.date}.html",
-                     root="../", body=article),
+                     root="../", body=article, reports=True),
             encoding="utf-8", newline="\n",
         )
         entries.append({

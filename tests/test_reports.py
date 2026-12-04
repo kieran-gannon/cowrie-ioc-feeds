@@ -164,5 +164,10 @@ def test_index_includes_reports_section(tmp_path):
     index = tmp_path / "dist/index.html"
     render(manifest(entries), index)
     html = index.read_text()
-    assert 'id="reports"' in html
+    assert html.count('id="reports"') == 1
+    assert '<section id="reports" aria-labelledby="reports-heading">' in html
+    assert '<h2 id="reports-heading">Daily Reports</h2>' in html
+    report_html = (tmp_path / "dist" / entries[0]["path"]).read_text()
+    nav = report_html.split("<nav ", 1)[1].split("</nav>", 1)[0]
+    assert '<a href="../#reports">Reports</a>' in nav
     assert 'href="#reports"' in html
