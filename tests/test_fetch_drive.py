@@ -100,3 +100,16 @@ def test_verified_web_batch_names(tmp_path):
     assert {call.args[1].name for call in remote.download.call_args_list} == {
         f"{name.split('-2026', 1)[0]}-{target}-{name}" for name in names
     }
+
+
+def test_fetch_receipts_for_both_sensors(tmp_path):
+    remote = drive()
+    streams = ["fetched-payloads-cowrie-hybrid", "fetched-payloads-cowrie-ny-sensor-01"]
+    names = [batch(stream, TARGET + timedelta(days=1)) for stream in streams]
+    remote.list = Mock(side_effect=[[], [{"id": str(i), "name": name} for i, name in enumerate(names)]])
+    remote.download = Mock()
+    remote.fetch(TARGET, tmp_path / "logs", tmp_path / "state.json")
+    assert {call.args[1].name for call in remote.download.call_args_list} == {
+        f"{stream}-{TARGET}-{name}" for stream, name in zip(streams, names)
+    }
+    assert all(f"{stream}-20261129T" in remote.list.call_args.args[0] for stream in streams)

@@ -12,7 +12,8 @@ from .common import URL, day, defang, midnight, read_state, site_url, trim_url, 
 from .extract_iocs import window_rows
 
 IP_COLUMNS = "ip first_seen_utc last_seen_utc hit_count session_count tags mitre defanged_urls sha256".split()
-HASH_COLUMNS = "sha256 first_seen_utc last_seen_utc hit_count signature file_type mb_status mb_url defanged_urls mitre".split()
+HASH_COLUMNS = ("sha256 first_seen_utc last_seen_utc hit_count signature file_type mb_status mb_url "
+                "defanged_urls mitre source_types parent_sha256").split()
 
 
 def defang_match(match):
@@ -110,6 +111,8 @@ def export(state, target, out_dir, *, now=None, base=None):
     for digest, row in sorted(hashes.items()):
         enrichment = state["enrichment_cache"].get(digest, {})
         rows.append({"sha256": digest, **row, "mb_status": enrichment.get("status", "pending"),
+                     "source_types": row.get("source_types", []),
+                     "parent_sha256": row.get("parent_sha256", []),
                      "signature": enrichment.get("signature"), "file_type": enrichment.get("file_type"),
                      "mb_url": enrichment.get("reference_url"), "mb_tags": enrichment.get("tags", [])})
     structured("malware-hashes", None, rows, HASH_COLUMNS)

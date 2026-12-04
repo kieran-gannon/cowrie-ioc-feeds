@@ -11,10 +11,11 @@ from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from ipaddress import ip_network
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
-from .common import NY_SSH, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
+from .common import NY_SSH, RECEIPT_STREAMS, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
 
 from .payload_delivery import command_delivery_urls, delivery_urls, is_shared_hosting
 from .web_events import normalize_web_event, web_delivery_urls
@@ -34,6 +35,13 @@ HEX32 = re.compile("[0-9a-fA-F]{32}")
 TEXT_FIELDS = ("filename", "outfile", "input", "url", "path")
 HYGIENE = ROOT / "config/hygiene.yaml"
 ALLOWLIST = ROOT / "config/benign_scanners.txt"
+RECEIPT_TECHNIQUES = {
+    "cowrie": ["T1059.004", "T1105"],
+    "galah": ["T1190", "T1105"],
+    "dropper_stage2": ["T1059.004", "T1105"],
+}
+RECEIPT_SCHEMES = {"hxxp": "http", "hxxps": "https"}
+SENSOR_IPS = frozenset(map(ip, ("31.57.224.221", "45.45.219.202")))
 
 
 def string(value):
@@ -85,6 +93,36 @@ def validation_artifact(event, globs):
     return False
 
 
+def receipt_urls(event, excluded_ips):
+    value = string(event.get("defanged_url"))
+    scheme, separator, rest = value.partition("://")
+    if not separator or scheme.lower() not in RECEIPT_SCHEMES:
+        return set()
+    # Refang only the authority in memory for the same hygiene checks as other URLs.
+    authority = re.split(r"[/#?]", rest, maxsplit=1)[0]
+    raw = f"{RECEIPT_SCHEMES[scheme.lower()]}://{authority.replace('[.]', '.')}{rest[len(authority):]}"
+    if re.search(r"[\s\x00-\x1f\x7f\\]", raw):
+        return set()
+    try:
+        parts = urlsplit(raw)
+        if not parts.hostname or parts.username is not None:
+            return set()
+    except ValueError:
+        return set()
+    raw = parts._replace(query="", fragment="").geturl()
+    return set(delivery_urls(raw, public_only=True, excluded_ips=SENSOR_IPS | set(excluded_ips or ())))
+
+
+def receipt_is_valid(event, policy):
+    if (event.get("eventid") not in (None, "cowrie.payload.fetch") or event.get("error")
+            or not HEX64.fullmatch(string(event.get("sha256")))):
+        return False
+    fields = {field: unquote(string(event.get(field))) for field in ("url", "final_url", "defanged_url")}
+    return (not any("DASHBOARD_VALIDATION_" in value.upper() for value in fields.values())
+            and not any(validation_artifact({"url": value}, policy["excluded_filename_globs"])
+                        for value in fields.values()))
+
+
 def clean_events(directory, target, policy, scanners, stats):
     excluded = {ip(value) for value in policy["excluded_ips"]}
     blocked_sessions = set()
@@ -93,20 +131,26 @@ def clean_events(directory, target, policy, scanners, stats):
         try:
             if stream in WEB_STREAMS:
                 event = normalize_web_event(stream, event)
-            when = timestamp(event.get("timestamp"))
+            receipt = stream in RECEIPT_STREAMS
+            observed = event.get("timestamp")
+            if receipt:
+                observed = observed or event.get("observed_at_utc") or event.get("fetched_at_utc")
+            when = timestamp(observed)
             address = ip(event.get("src_ip"))
         except (ValueError, OverflowError, TypeError, KeyError, OSError):
             stats["excluded_noise"] += 1
             continue
         non_global = (not address.is_global or address.is_multicast or address.is_reserved
                       or getattr(address, "is_site_local", False))
-        if when.date() != target or address in excluded or (policy["drop_non_global_ips"] and non_global):
+        if (when.date() != target or address in excluded
+                or (policy["drop_non_global_ips"] and non_global)
+                or (receipt and (non_global or address in SENSOR_IPS or not receipt_is_valid(event, policy)))):
             stats["excluded_noise"] += 1
             continue
-        session = string(event.get("session")) if stream in SSH_STREAMS else ""
+        session = string(event.get("session")) if stream in SSH_STREAMS or receipt else ""
         # Preserve Singapore's historical session IDs in rolling state.
-        if session and stream == NY_SSH:
-            session = f"{stream}:{session}"
+        if session and stream in {NY_SSH, f"fetched-payloads-{NY_SSH}"}:
+            session = f"{NY_SSH}:{session}"
         artifact = event.get("validation") is True or (
             stream in SSH_STREAMS and validation_artifact(event, policy["excluded_filename_globs"])
         ) or session in policy.get("excluded_session_ids", ())
@@ -203,35 +247,59 @@ def classify(clean, *, excluded_ips=None):
     commands = {}
     banners = defaultdict(set)
     fingerprints = {}
+    receipts = set()
     for stream, event, when, address, session in clean:
         event_id = event.get("eventid") if stream in SSH_STREAMS else None
         session_key = (address, session)
         if stream in SSH_STREAMS and session:
             ip_sessions[address].add(session)
         command, tags, listed_urls, sha256 = signals(stream, event, excluded_ips=excluded_ips)
+        receipt = stream in RECEIPT_STREAMS
+        service = SERVICES[stream]
+        if receipt:
+            sha256 = event["sha256"].lower()
+            source_type = string(event.get("source_type")) or "cowrie"
+            parent = string(event.get("parent_sha256")).lower()
+            parent = parent if HEX64.fullmatch(parent) else None
+            listed_urls = receipt_urls(event, excluded_ips)
+            identity = (stream, sha256, when, address, session, source_type, parent,
+                        string(event.get("defanged_url")))
+            if identity in receipts:
+                continue
+            receipts.add(identity)
+            tags.add("payload-fetch")
+            if source_type == "galah" or (source_type == "dropper_stage2" and event.get("sensor") == "galah-ny"):
+                service = "galah-ny"
         found_urls = {url for _, url in listed_urls}
         seen = utc(when)
         times = {"first_seen_utc": seen, "last_seen_utc": seen}
         mitre = {technique for tag in tags for technique in RULES[tag]}
+        if receipt:
+            mitre.update(RECEIPT_TECHNIQUES.get(source_type, ()))
         port = event.get("dst_port")
         merge(ips, address, {
             **times, "hit_count": 1, "high_confidence": bool(tags),
             "sessionless_requests": int(stream not in SSH_STREAMS and not session),
-            "services": [SERVICES[stream]], "tags": tags, "mitre": mitre,
+            "services": [service], "tags": tags, "mitre": mitre,
             "ports": [port] if type(port) is int and 0 < port <= 65535 else [],
             "sample_urls_defanged": found_urls, "sample_hashes": [sha256] if sha256 else [],
         })
-        status = "captured" if sha256 and event_id == "cowrie.session.file_download" else "attempted"
+        status = "captured" if sha256 and (receipt or event_id == "cowrie.session.file_download") else "attempted"
         for host, url in listed_urls:
             merge(delivery, url, {
-                **times, "outcomes": [status], "hosts": [host], "services": [SERVICES[stream]],
+                **times, "outcomes": [status], "hosts": [host], "services": [service],
                 "shared_hosting": is_shared_hosting(host),
                 "sha256": [sha256] if status == "captured" else [],
                 "sessions": [session] if session else [],
             })
         if sha256:
+            metadata = {}
+            if receipt:
+                metadata = {"source_types": [source_type] if source_type in RECEIPT_TECHNIQUES else [],
+                            "parent_sha256": [parent] if parent else []}
             merge(hashes, sha256, {**times, "hit_count": 1, "defanged_urls": found_urls,
-                                   "source_ips": [address], "mitre": ["T1105", "T1059.004"]})
+                                   "source_ips": [address], **metadata,
+                                   "mitre": mitre if receipt else ["T1105", "T1059.004"]})
         if session and event_id == "cowrie.login.success":
             auth[session_key] = min(when, auth.get(session_key, when))
         if session and command:
