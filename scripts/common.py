@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 NY_SSH = "cowrie-ny-sensor-01"
 SSH_STREAMS = frozenset({"cowrie-hybrid", NY_SSH})
-RECEIPT_STREAMS = frozenset(f"fetched-payloads-{stream}" for stream in SSH_STREAMS)
+NY_RECEIPTS = "fetched-payloads-ny"
+RECEIPT_STREAMS = frozenset({"fetched-payloads-sg", NY_RECEIPTS})
 WEB_STREAMS = frozenset({"galah-ny", "web-decoy", "web-decoy-app"})
 SERVICES = {"cowrie-hybrid": "cowrie-ssh", NY_SSH: "cowrie-ssh",
             "ollama-decoy": "ollama-decoy", "docker-decoy": "docker-decoy",

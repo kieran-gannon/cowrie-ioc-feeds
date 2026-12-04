@@ -15,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
-from .common import NY_SSH, RECEIPT_STREAMS, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
+from .common import NY_RECEIPTS, NY_SSH, RECEIPT_STREAMS, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
 
 from .payload_delivery import command_delivery_urls, delivery_urls, is_shared_hosting
 from .web_events import normalize_web_event, web_delivery_urls
@@ -149,7 +149,7 @@ def clean_events(directory, target, policy, scanners, stats):
             continue
         session = string(event.get("session")) if stream in SSH_STREAMS or receipt else ""
         # Preserve Singapore's historical session IDs in rolling state.
-        if session and stream in {NY_SSH, f"fetched-payloads-{NY_SSH}"}:
+        if session and stream in {NY_SSH, NY_RECEIPTS}:
             session = f"{NY_SSH}:{session}"
         artifact = event.get("validation") is True or (
             stream in SSH_STREAMS and validation_artifact(event, policy["excluded_filename_globs"])

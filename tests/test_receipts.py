@@ -10,8 +10,8 @@ from scripts.export_feeds import export
 from scripts.extract_iocs import extract
 from test_fetch_drive import batch
 
-NY = "fetched-payloads-cowrie-ny-sensor-01"
-SG = "fetched-payloads-cowrie-hybrid"
+NY = "fetched-payloads-ny"
+SG = "fetched-payloads-sg"
 OBSERVED = f"{TARGET}T03:14:00Z"
 DIGEST = "a" * 64
 PARENT = "b" * 64

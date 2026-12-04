@@ -104,7 +104,7 @@ def test_verified_web_batch_names(tmp_path):
 
 def test_fetch_receipts_for_both_sensors(tmp_path):
     remote = drive()
-    streams = ["fetched-payloads-cowrie-hybrid", "fetched-payloads-cowrie-ny-sensor-01"]
+    streams = ["fetched-payloads-sg", "fetched-payloads-ny"]
     names = [batch(stream, TARGET + timedelta(days=1)) for stream in streams]
     remote.list = Mock(side_effect=[[], [{"id": str(i), "name": name} for i, name in enumerate(names)]])
     remote.download = Mock()
