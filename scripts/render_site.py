@@ -89,10 +89,11 @@ def render(manifest, output, base=None, reports=None):
 </section>
 <section id="methodology">
 <h2>Methodology &amp; Hygiene</h2>
-<p>Singapore’s SSH sensor presents a Debian staging server with an NVIDIA Tesla T4. New York emulates an OpenWrt 23.05.5 edge router with BusyBox, Cowrie SSH and Telnet, and a Galah LuCI web decoy. Both SSH sensors contribute to the same feeds. The public Docker feed uses Singapore’s observations.</p>
+<p>Singapore’s SSH sensor presents a Debian staging server with an NVIDIA Tesla T4 alongside Docker, Ollama, and Redis decoys. New York emulates an OpenWrt 23.05.5 edge router with BusyBox, Cowrie SSH and Telnet, and a Galah LuCI web decoy. Both SSH sensors contribute to the same feeds. The public Docker feed uses Singapore’s observations.</p>
 <p>Feeds use closed UTC days. The pipeline excludes loopback and other non-global addresses, the sensors’ own addresses, validation sessions, and configured benign scanner ranges.</p>
-<p>IP indicators age out after 30 days. The 24-hour and seven-day blocklists require qualifying activity within their respective windows. Observed file hashes are retained permanently.</p>
-<p>Hashes identify observed file transfers. Transfers marked incomplete are excluded from the hash feed. MalwareBazaar results indicate whether a hash is known to that service.</p>
+<p>IP indicators age out after 30 days. The 24-hour and seven-day blocklists require qualifying activity within their respective windows. Redis <code>PING</code>, <code>INFO</code>, and <code>AUTH</code> sweeps do not qualify. Redis IPs require a verified inline capture or a clear exploit or persistence sequence. Observed file hashes are retained permanently.</p>
+<p>Redis downloader URLs in <code>payload-delivery-7d</code> are attributed to <code>redis-decoy</code> and marked <code>attempted</code>.</p>
+<p>Hashes identify observed file transfers and verified payload captures (including Cowrie, Galah, and Singapore Redis inline captures), with provenance recorded in <code>source_types</code>. Transfers marked incomplete are excluded from the hash feed. MalwareBazaar results indicate whether a hash is known to that service.</p>
 <p class="meta">{counts}</p>
 <p><a href="{issues}">Request false-positive removal on GitHub Issues</a></p>
 </section>

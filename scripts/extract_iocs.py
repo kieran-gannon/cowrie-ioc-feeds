@@ -15,9 +15,10 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
-from .common import NY_RECEIPTS, NY_SSH, RECEIPT_STREAMS, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
+from .common import NY_RECEIPTS, NY_SSH, RECEIPT_STREAMS, REDIS_STREAM, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
 
 from .payload_delivery import command_delivery_urls, delivery_urls, is_shared_hosting
+from .redis_events import REDIS_NOISE, RedisSession, redis_arguments, redis_delivery_urls
 from .web_events import normalize_web_event, web_delivery_urls
 
 GPU = re.compile(r"\b(nvidia-smi|lspci|nvcc|cuda|xmrig|t-rex|lolminer|torch\.cuda)\b", re.I)
@@ -29,6 +30,11 @@ RULES = {
     "payload-fetch": ["T1105"],
     "ollama-abuse": ["T1496", "T1595"],
     "docker-escape": ["T1610", "T1611"],
+    "redis-inline": ["T1105"],
+    "redis-cron": ["T1053.003"],
+    "redis-sshkey": ["T1098.004"],
+    "redis-module": ["T1190"],
+    "redis-lua-rce": ["T1190"],
 }
 HEX64 = re.compile("[0-9a-fA-F]{64}")
 HEX32 = re.compile("[0-9a-fA-F]{32}")
@@ -38,6 +44,7 @@ ALLOWLIST = ROOT / "config/benign_scanners.txt"
 RECEIPT_TECHNIQUES = {
     "cowrie": ["T1059.004", "T1105"],
     "galah": ["T1190", "T1105"],
+    "redis-inline": ["T1105"],
     "dropper_stage2": ["T1059.004", "T1105"],
 }
 RECEIPT_SCHEMES = {"hxxp": "http", "hxxps": "https"}
@@ -114,6 +121,14 @@ def receipt_urls(event, excluded_ips):
 
 
 def receipt_is_valid(event, policy):
+    if event.get("source_type") == "redis-inline" or event.get("eventid") == "cowrie.payload.capture":
+        return (
+            event.get("eventid") == "cowrie.payload.capture"
+            and event.get("source_type") == "redis-inline"
+            and event.get("capture_status") == "complete" and not event.get("error")
+            and type(event.get("size_bytes")) is int and 0 < event["size_bytes"] <= 1024 * 1024
+            and bool(HEX64.fullmatch(string(event.get("sha256"))))
+        )
     if (event.get("eventid") not in (None, "cowrie.payload.fetch") or event.get("error")
             or not HEX64.fullmatch(string(event.get("sha256")))):
         return False
@@ -142,18 +157,29 @@ def clean_events(directory, target, policy, scanners, stats):
             continue
         non_global = (not address.is_global or address.is_multicast or address.is_reserved
                       or getattr(address, "is_site_local", False))
+        redis_log = stream == REDIS_STREAM
         if (when.date() != target or address in excluded
+                or (redis_log and (non_global or address in SENSOR_IPS
+                                   or event.get("service") != "redis-decoy"))
                 or (policy["drop_non_global_ips"] and non_global)
                 or (receipt and (non_global or address in SENSOR_IPS or not receipt_is_valid(event, policy)))):
             stats["excluded_noise"] += 1
             continue
         session = string(event.get("session")) if stream in SSH_STREAMS or receipt else ""
+        if redis_log or (receipt and event.get("source_type") == "redis-inline"):
+            session = string(event.get("session_id"))
         # Preserve Singapore's historical session IDs in rolling state.
         if session and stream in {NY_SSH, NY_RECEIPTS}:
             session = f"{NY_SSH}:{session}"
         artifact = event.get("validation") is True or (
             stream in SSH_STREAMS and validation_artifact(event, policy["excluded_filename_globs"])
         ) or session in policy.get("excluded_session_ids", ())
+        if redis_log and string(event.get("cmd")).upper() != "AUTH":
+            artifact = artifact or any(
+                "DASHBOARD_VALIDATION_" in arg.upper()
+                or validation_artifact({"input": arg}, policy["excluded_filename_globs"])
+                for arg in redis_arguments(event)
+            )
         if stream in WEB_STREAMS:
             patterns = policy.get("excluded_web_user_agents", {}).get(stream, ())
             artifact = artifact or any(
@@ -240,6 +266,17 @@ def merge(table, key, incoming):
             row[field] = sorted(set(row.get(field, ())) | set(value))
 
 
+def order_redis_events(clean):
+    redis = []
+    for item in clean:
+        if item[0] == REDIS_STREAM:
+            redis.append(item)
+        else:
+            yield item
+    # Drive listing and gzip chunk order need not reflect command order.
+    yield from sorted(redis, key=lambda item: item[2])
+
+
 def classify(clean, *, excluded_ips=None):
     ips, hashes, hassh, delivery = {}, {}, {}, {}
     ip_sessions = defaultdict(set)
@@ -248,26 +285,44 @@ def classify(clean, *, excluded_ips=None):
     banners = defaultdict(set)
     fingerprints = {}
     receipts = set()
-    for stream, event, when, address, session in clean:
+    redis_sessions = defaultdict(RedisSession)
+    redis_excluded = SENSOR_IPS | set(excluded_ips or ())
+    for stream, event, when, address, session in order_redis_events(clean):
         event_id = event.get("eventid") if stream in SSH_STREAMS else None
         session_key = (address, session)
-        if stream in SSH_STREAMS and session:
+        redis_log = stream == REDIS_STREAM
+        if redis_log:
+            cmd = string(event.get("cmd")).upper()
+            args = redis_arguments(event)
+            if cmd in REDIS_NOISE or (cmd == "CONFIG" and args and args[0].upper() == "GET"):
+                continue
+        if session and (stream in SSH_STREAMS or redis_log):
             ip_sessions[address].add(session)
         command, tags, listed_urls, sha256 = signals(stream, event, excluded_ips=excluded_ips)
         receipt = stream in RECEIPT_STREAMS
         service = SERVICES[stream]
+        if redis_log:
+            listed_urls = redis_delivery_urls(cmd, args, redis_excluded)
+            # Keep valid standalone downloader URLs without making an IP high confidence.
+            tags = (redis_sessions[session_key] if session else RedisSession()).tags(cmd, args, redis_excluded)
         if receipt:
             sha256 = event["sha256"].lower()
             source_type = string(event.get("source_type")) or "cowrie"
             parent = string(event.get("parent_sha256")).lower()
             parent = parent if HEX64.fullmatch(parent) else None
-            listed_urls = receipt_urls(event, excluded_ips)
+            listed_urls = set() if source_type == "redis-inline" else receipt_urls(event, excluded_ips)
             identity = (stream, sha256, when, address, session, source_type, parent,
                         string(event.get("defanged_url")))
             if identity in receipts:
                 continue
             receipts.add(identity)
-            tags.add("payload-fetch")
+            if source_type == "redis-inline":
+                service = "redis-decoy"
+                tags.add("redis-inline")
+                if session:
+                    ip_sessions[address].add(session)
+            else:
+                tags.add("payload-fetch")
             if source_type == "galah" or (source_type == "dropper_stage2" and event.get("sensor") == "galah-ny"):
                 service = "galah-ny"
         found_urls = {url for _, url in listed_urls}
@@ -276,7 +331,7 @@ def classify(clean, *, excluded_ips=None):
         mitre = {technique for tag in tags for technique in RULES[tag]}
         if receipt:
             mitre.update(RECEIPT_TECHNIQUES.get(source_type, ()))
-        port = event.get("dst_port")
+        port = 6379 if service == "redis-decoy" else event.get("dst_port")
         merge(ips, address, {
             **times, "hit_count": 1, "high_confidence": bool(tags),
             "sessionless_requests": int(stream not in SSH_STREAMS and not session),

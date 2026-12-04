@@ -1,14 +1,17 @@
 import csv
 import gzip
+import hashlib
 import json
+from datetime import timedelta
 from unittest.mock import Mock
 
 from conftest import TARGET
 from scripts.common import empty_state, read_state, write_json
 from scripts.enrich_hashes import enrich
-from scripts.export_feeds import export
+from scripts.export_feeds import export, validate
 from scripts.extract_iocs import extract
-from test_fetch_drive import batch
+from scripts.render_site import render
+from test_fetch_drive import batch, drive
 
 NY = "fetched-payloads-ny"
 SG = "fetched-payloads-sg"
@@ -106,3 +109,73 @@ def test_receipt_hygiene_and_missing_optional_fields(tmp_path):
     assert state["hashes"][DIGEST]["defanged_urls"] == []
     assert set(state["ips"]) == {"8.8.8.8"}
     assert state["days"][str(TARGET)]["hygiene"]["excluded_noise"] == len(rows) - 1
+
+
+def test_redis_inline_receipt_from_drive_to_site(tmp_path):
+    target = TARGET
+    name = batch(SG, target + timedelta(days=1))
+    captured = receipt(
+        eventid="cowrie.payload.capture", source_type="redis-inline",
+        capture_status="complete", size_bytes=128, defanged_url=None,
+        sensor="redis-decoy-sg", session_id="deadbeef0123456789",
+    )
+    rejected = [
+        {**captured, "sha256": PARENT, "capture_status": "incomplete"},
+        {**captured, "sha256": PARENT, "src_ip": "127.0.0.1"},
+        {**captured, "sha256": PARENT, "size_bytes": 1024 * 1024 + 1},
+    ]
+    remote = drive()
+    remote.list = Mock(side_effect=[[], [{"id": "inline", "name": name}]])
+    payload = gzip.compress("".join(json.dumps(row) + "\n" for row in [captured, *rejected]).encode())
+
+    def download(file_id, path):
+        assert file_id == "inline"
+        assert path.name == f"{SG}-{target}-{name}"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(payload)
+
+    remote.download = Mock(side_effect=download)
+    logs = tmp_path / "logs"
+    state_path = tmp_path / "ioc_state.json"
+    remote.fetch(target, logs, state_path)
+    remote.download.assert_called_once()
+    state = read_state(state_path)
+    assert extract(target, logs, state)
+    write_json(state_path, state)
+    state = read_state(state_path)
+    assert set(state["hashes"]) == {DIGEST}
+    assert state["hashes"][DIGEST]["source_types"] == ["redis-inline"]
+    assert state["ips"]["8.8.8.8"]["services"] == ["redis-decoy"]
+    assert state["ips"]["8.8.8.8"]["high_confidence"]
+
+    dist = tmp_path / "dist"
+    feeds = dist / "feeds"
+    manifest = export(state, target, feeds)
+    render(manifest, dist / "index.html")
+    validate(dist)
+    assert json.loads((feeds / "manifest.json").read_text()) == manifest
+    row, = json.loads((feeds / "malware-hashes.json").read_text())["items"]
+    assert (row["sha256"], row["source_types"]) == (DIGEST, ["redis-inline"])
+    with (feeds / "malware-hashes.csv").open(newline="") as stream:
+        row, = csv.DictReader(stream)
+    assert (row["sha256"], row["source_types"]) == (DIGEST, "redis-inline")
+
+    feed_names = {item["name"] for item in manifest["feeds"]}
+    baseline_dir = tmp_path / "baseline"
+    baseline = export(empty_state(), target, baseline_dir)
+    assert feed_names == {item["name"] for item in baseline["feeds"]}
+    for item in manifest["feeds"]:
+        path = feeds / item["name"]
+        assert item["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+        if item["format"] == "txt":
+            entries = lambda file: [line for line in file.read_text().splitlines() if not line.startswith("#")]
+            expected = ["8.8.8.8"] if item["name"].startswith("high-confidence-ips-") else []
+            assert entries(path) == entries(baseline_dir / item["name"]) + expected
+
+    html = (dist / "index.html").read_text()
+    methodology = html.split('<section id="methodology">', 1)[1].split("</section>", 1)[0]
+    assert "Docker, Ollama, and Redis decoys" in methodology
+    assert "Singapore Redis inline captures" in methodology
+    assert "<code>source_types</code>" in methodology
+    assert html.count('<tr><th scope="row">') == len(manifest["feeds"])
+    assert "redis-abusers-7d" not in html

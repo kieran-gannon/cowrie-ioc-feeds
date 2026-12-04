@@ -14,6 +14,9 @@ COMMAND_PREFIX = (
 FETCH_COMMAND = re.compile(
     COMMAND_PREFIX + r"(?:[\w./-]*/)?(?P<utility>curl|wget|tftp|ftpget|scp)(?=\s)", re.I,
 )
+HTTP_FETCH_COMMAND = re.compile(
+    COMMAND_PREFIX + r"(?:[\w./-]*/)?(?P<utility>curl|wget|fetch|tftp)(?=\s)", re.I,
+)
 SHELL_WRAPPER = re.compile(
     COMMAND_PREFIX + r"""(?:[\w./-]*/)?(?:sh|bash|dash|ash)\s+-c\s+(?=["'])""", re.I,
 )
@@ -121,14 +124,16 @@ def command_segments(text):
     yield text[start:]
 
 
-def command_delivery_urls(text, *, public_only=False, benign_hosts=None, excluded_ips=None):
+def command_delivery_urls(text, *, public_only=False, benign_hosts=None, excluded_ips=None,
+                          explicit_http_only=False):
     filters = dict(public_only=public_only, benign_hosts=benign_hosts,
                    excluded_ips=excluded_ips, require_path_for_domains=True)
+    fetch_command = HTTP_FETCH_COMMAND if explicit_http_only else FETCH_COMMAND
     pending = [(text, 0)]
     while pending:
         source, depth = pending.pop()
         for segment in command_segments(source):
-            command = FETCH_COMMAND.match(segment)
+            command = fetch_command.match(segment)
             if not command:
                 wrapper = SHELL_WRAPPER.match(segment)
                 if wrapper and depth < 4:
@@ -140,7 +145,11 @@ def command_delivery_urls(text, *, public_only=False, benign_hosts=None, exclude
             positional, options = parse_arguments(segment[command.end():], utility)
             targets = positional + ([options["--url"]] if "--url" in options else [])
             explicit = [token for token in targets if URL.match(token)]
-            for token in explicit or inferred_urls(utility, positional, options):
+            if explicit_http_only:
+                targets = [token for token in explicit if token.lower().startswith(("http://", "https://"))]
+            else:
+                targets = explicit or inferred_urls(utility, positional, options)
+            for token in targets:
                 yield from delivery_urls(token, **filters)
 
 

@@ -14,9 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 NY_SSH = "cowrie-ny-sensor-01"
 SSH_STREAMS = frozenset({"cowrie-hybrid", NY_SSH})
 NY_RECEIPTS = "fetched-payloads-ny"
+REDIS_STREAM = "redis-decoy-sg"
 RECEIPT_STREAMS = frozenset({"fetched-payloads-sg", NY_RECEIPTS})
 WEB_STREAMS = frozenset({"galah-ny", "web-decoy", "web-decoy-app"})
 SERVICES = {"cowrie-hybrid": "cowrie-ssh", NY_SSH: "cowrie-ssh",
+            REDIS_STREAM: "redis-decoy",
             "ollama-decoy": "ollama-decoy", "docker-decoy": "docker-decoy",
             **{stream: "cowrie-ssh" for stream in sorted(RECEIPT_STREAMS)},
             **{stream: stream for stream in sorted(WEB_STREAMS)}}
