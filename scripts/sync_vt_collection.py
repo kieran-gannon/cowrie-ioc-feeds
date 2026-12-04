@@ -12,10 +12,16 @@ API = "https://www.virustotal.com/api/v3/collections"
 SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
+def feed_hashes(feed):
+    return {value for row in feed["items"]
+            if isinstance(row, dict) and isinstance(value := row.get("sha256"), str)
+            and SHA256.fullmatch(value)}
+
+
 def sync(session, collection, feed):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", collection):
         raise ValueError("Invalid VirusTotal collection ID")
-    hashes = {row["sha256"] for row in feed["items"] if SHA256.fullmatch(row["sha256"])}
+    hashes = feed_hashes(feed)
     if not hashes:
         return 0
 
@@ -50,22 +56,40 @@ def sync(session, collection, feed):
     return len(missing)
 
 
+def report(message, *, warn=False):
+    prefix = "::warning::" if warn and os.getenv("GITHUB_ACTIONS") == "true" else ""
+    print(prefix + message)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        try:
+            with Path(summary).open("a", encoding="utf-8") as output:
+                print(f"### VirusTotal Collection\n\n{message}", file=output)
+        except OSError:
+            print("Could not write the GitHub Actions step summary.", file=sys.stderr)
+
+
 def main():
     key = os.getenv("VT_COLLECTION_API_KEY")
     if not key:
-        print("VirusTotal collection sync skipped. Repository secret is unset.")
-        return
+        report("VirusTotal collection sync skipped. Repository secret is unset.", warn=True)
+        return 0
     try:
         feed = json.loads(Path("dist/feeds/malware-hashes.json").read_text(encoding="utf-8"))
+        count = len(feed_hashes(feed))
+        if not count:
+            report("VirusTotal collection sync skipped. The feed contains no valid file hashes.")
+            return 0
         with requests.Session() as session:
             session.headers["x-apikey"] = key
             added = sync(session, os.environ["VT_COLLECTION_ID"], feed)
     except RuntimeError as exc:
-        sys.exit(str(exc))
+        report(str(exc), warn=True)
+        return 1
     except (OSError, ValueError, TypeError, KeyError, requests.RequestException):
-        sys.exit("Could not sync the VirusTotal collection. Check the feed and API configuration.")
-    print(f"VirusTotal collection: added {added} file hashes.")
+        report("Could not sync the VirusTotal collection. Check the feed and API configuration.", warn=True)
+        return 1
+    report(f"VirusTotal collection: added {added} file hashes out of {count} eligible feed hashes.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

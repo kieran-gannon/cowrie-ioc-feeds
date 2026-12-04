@@ -89,6 +89,7 @@ def events(directory, target, stats):
                     yield stream, event
         except (OSError, EOFError, zlib.error):
             stats["parse_errors"] += 1
+            stats["archive_errors"] = stats.get("archive_errors", 0) + 1
             print(f"{stream} {target}: unreadable archive {path.name} after {recovered} records",
                   file=sys.stderr)
     for stream in sorted(SERVICES.keys() - seen):
@@ -405,7 +406,7 @@ def window_rows(state, target, table, days=None, matches=lambda row: True):
     return result
 
 
-def extract(target, log_dir, state, config=HYGIENE, allowlist=ALLOWLIST, force=False):
+def extract(target, log_dir, state, config=HYGIENE, allowlist=ALLOWLIST, force=False, *, strict_archives=False):
     date_key = target.isoformat()
     if date_key in state["days"] and not force:
         return False
@@ -415,6 +416,8 @@ def extract(target, log_dir, state, config=HYGIENE, allowlist=ALLOWLIST, force=F
         clean_events(log_dir, target, settings, scanners, stats),
         excluded_ips={ip(value) for value in settings["excluded_ips"]},
     )
+    if strict_archives and stats.get("archive_errors"):
+        raise RuntimeError(f"Unreadable Drive archive for {target}; IOC state was left unchanged")
     state["days"][date_key] = {"ips": ips, "hashes": hashes, "hassh": hassh,
                                "payload_delivery": delivery, "hygiene": stats}
     state["processed_dates"] = sorted(state["days"])

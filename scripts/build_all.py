@@ -25,6 +25,36 @@ def backfill_dates(target, state):
     ]
 
 
+def archives_for_build(remote, target, state, directory, *, force=False, receipt_through=None):
+    """Reprocess a tracked day only when the available archives cover its prior input."""
+    key = target.isoformat()
+    bucket = state["days"].get(key)
+    previous = None if bucket is None else bucket.get("drive_archives")
+    if bucket is not None and previous is None and not force:
+        return True
+    inventory = remote.log_inventory(target, receipt_through=receipt_through)
+    names = sorted(inventory)
+    if previous is not None and not force:
+        if not set(previous) <= inventory.keys():
+            print(f"Drive archives disappeared for {target}; preserving prior IOC results.", file=sys.stderr)
+            return True
+        if previous == names:
+            return True
+    if not names:
+        return False
+    previous_counts = {table: len((bucket or {}).get(table, {}))
+                       for table in ("ips", "hashes", "hassh", "payload_delivery")}
+    remote.fetch_logs(target, directory, inventory=inventory)
+    extract(target, directory, state, force=bucket is not None, strict_archives=True)
+    current = state["days"][key]
+    current["drive_archives"] = names
+    if force:
+        details = ", ".join(f"{table} {count} -> {len(current.get(table, {}))}"
+                            for table, count in previous_counts.items())
+        print(f"Reprocessed UTC day {target} from {len(names)} archives: {details}")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--date", type=day)
@@ -34,13 +64,18 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="leave validated state local for a separate upload")
     parser.add_argument("--skip-enrichment", action="store_true")
     parser.add_argument("--force-reprocess", action="store_true")
+    parser.add_argument("--reprocess-date", type=day, action="append", default=[],
+                        help="Rebuild an earlier Drive day without changing the publication date")
     args = parser.parse_args()
     if args.local_dir is not None and not args.local_dir.is_dir():
         parser.error("--local-dir must be an existing directory")
+    target = args.date or yesterday()
+    repair_dates = set(args.reprocess_date)
+    if repair_dates and (args.local_dir is not None or any(value > target for value in repair_dates)):
+        parser.error("--reprocess-date requires Drive input and a day at or before the publication date")
     args.state_path.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="cowrie-ioc-") as work:
-        target = args.date or yesterday()
         remote = None
         if args.local_dir is not None:
             state = read_state(args.state_path)
@@ -49,18 +84,23 @@ def main():
             remote = Drive()
             state = remote.fetch_state(Path(work) / "state.json")
             if args.date is None and not args.force_reprocess:
-                dates = backfill_dates(target, state)
+                dates = sorted(set(backfill_dates(target, state)) | {
+                    day(key) for key, bucket in state["days"].items()
+                    if "drive_archives" in bucket and target - timedelta(days=6) <= day(key) <= target
+                })
             else:
                 dates = [target] if args.force_reprocess or target.isoformat() not in state["days"] else []
-            for current in dates:
+            for current in sorted(set(dates) | repair_dates):
                 directory = Path(work) / str(current)
-                if not remote.fetch_logs(current, directory):
-                    if current == target:
+                if not archives_for_build(
+                    remote, current, state, directory,
+                    force=current in repair_dates or (current == target and args.force_reprocess),
+                    receipt_through=yesterday() + timedelta(days=1),
+                ):
+                    if current == target or current in repair_dates:
                         raise RuntimeError(f"No Drive archives for requested UTC day {current}")
                     print(f"Missing Drive archives for {current}; leaving that day available for retry.",
                           file=sys.stderr)
-                    continue
-                extract(current, directory, state, force=args.force_reprocess)
         if not args.skip_enrichment:
             enrich(state)
         manifest = export(state, target, args.out_dir / "feeds")

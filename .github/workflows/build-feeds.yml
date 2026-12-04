@@ -5,6 +5,13 @@ on:
     - cron: "30 2 * * *"
   workflow_dispatch:
     inputs:
+      preview_only:
+        description: Validate against Drive without saving state or publishing
+        type: boolean
+        default: false
+      reprocess_date:
+        description: Rebuild an earlier UTC day without changing the publication date
+        type: string
       date:
         description: Target UTC date (YYYY-MM-DD, defaults to yesterday)
         type: string
@@ -36,7 +43,9 @@ jobs:
       - name: Build feeds
         env:
           TARGET_DATE: ${{ inputs.date }}
+          REPROCESS_DATE: ${{ inputs.reprocess_date }}
           FORCE_REPROCESS: ${{ inputs.force_reprocess }}
+          PREVIEW_ONLY: ${{ inputs.preview_only }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           DRIVE_OAUTH_JSON: ${{ secrets.DRIVE_OAUTH_JSON }}
           MALWAREBAZAAR_AUTH_KEY: ${{ secrets.MALWAREBAZAAR_AUTH_KEY }}
@@ -44,26 +53,31 @@ jobs:
           set -euo pipefail
           args=(--dry-run)
           if [[ -n "$TARGET_DATE" ]]; then args+=(--date "$TARGET_DATE"); fi
+          if [[ -n "$REPROCESS_DATE" ]]; then args+=(--reprocess-date "$REPROCESS_DATE"); fi
           if [[ "$FORCE_REPROCESS" == true ]]; then args+=(--force-reprocess); fi
-          if [[ -z "$MALWAREBAZAAR_AUTH_KEY" ]]; then args+=(--skip-enrichment); fi
+          if [[ "$PREVIEW_ONLY" == true || -z "$MALWAREBAZAAR_AUTH_KEY" ]]; then args+=(--skip-enrichment); fi
           python3 -m scripts.build_all "${args[@]}"
       - name: Validate site
         run: python3 -c 'from pathlib import Path; from scripts.export_feeds import validate; validate(Path("dist"))'
       - name: Save private state to Drive
+        if: ${{ inputs.preview_only != true }}
         env:
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           DRIVE_OAUTH_JSON: ${{ secrets.DRIVE_OAUTH_JSON }}
         run: python3 -m scripts.fetch_drive --upload-state --state-path .work/ioc_state.json
       - uses: actions/upload-pages-artifact@v3
+        if: ${{ inputs.preview_only != true }}
         with:
           path: dist
       - name: Sync VirusTotal collection
+        if: ${{ inputs.preview_only != true }}
         continue-on-error: true
         env:
           VT_COLLECTION_API_KEY: ${{ secrets.VT_COLLECTION_API_KEY }}
           VT_COLLECTION_ID: 11eaee160ed42d36db8e847c1dfd08d724db4c1d76529bb3e4f78c503cb22db6
         run: python3 -m scripts.sync_vt_collection
   deploy:
+    if: ${{ inputs.preview_only != true }}
     runs-on: ubuntu-latest
     needs: build
     permissions:

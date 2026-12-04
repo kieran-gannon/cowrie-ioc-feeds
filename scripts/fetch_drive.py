@@ -15,7 +15,7 @@ from pathlib import Path
 
 import requests
 
-from .common import BATCH, SERVICES, day, empty_state, read_state, stream_for, write_json
+from .common import BATCH, RECEIPT_STREAMS, SERVICES, day, empty_state, read_state, stream_for, write_json
 
 FILES = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -218,21 +218,31 @@ class Drive:
         if not skip_processed or target.isoformat() not in state["processed_dates"]:
             self.fetch_logs(target, directory)
 
-    def fetch_logs(self, target, directory):
-        # Exporters name a batch by capture time. Include next-day batches
-        # across midnight, then let extraction filter individual event dates.
-        stamp_days = {value.strftime("%Y%m%d") for value in (target, target + timedelta(days=1))}
-        prefixes = [f"{stream}-{stamp}T" for stream in SERVICES for stamp in sorted(stamp_days)]
+    def log_inventory(self, target, *, receipt_through=None):
+        # Batch names carry the exporter timestamp. Receipt journals can contain
+        # older observations, including the initial export of an existing file.
+        next_day = target + timedelta(days=1)
+        stamp_days = {value.strftime("%Y%m%d") for value in (target, next_day)}
+        receipt_end = min(target + timedelta(days=7), max(next_day, receipt_through or next_day))
+        receipt_days = {
+            (target + timedelta(days=offset)).strftime("%Y%m%d")
+            for offset in range((receipt_end - target).days + 1)
+        }
+        prefixes = [
+            f"{stream}-{stamp}T" for stream in SERVICES
+            for stamp in sorted(receipt_days if stream in RECEIPT_STREAMS else stamp_days)
+        ]
         prefixes += [f"{stream}-{target}" for stream in SERVICES]
         condition = " or ".join(f"name contains '{prefix}'" for prefix in prefixes)
         seen = set()
-        downloads = []
+        inventory = {}
         for file in sorted(self.list(condition), key=lambda item: (item["name"], item["id"])):
             name = file["name"]
             if "/" in name or "\\" in name or name in seen:
                 continue
             if match := BATCH.fullmatch(name):
-                if match[2] not in stamp_days:
+                allowed_days = receipt_days if match[1] in RECEIPT_STREAMS else stamp_days
+                if match[2] not in allowed_days:
                     continue
                 staged = f"{match[1]}-{target}-{name}"
             elif stream_for(name, target):
@@ -240,6 +250,14 @@ class Drive:
             else:
                 continue
             seen.add(name)
+            inventory[name] = (file, staged)
+        return inventory
+
+    def fetch_logs(self, target, directory, *, inventory=None):
+        if inventory is None:
+            inventory = self.log_inventory(target)
+        downloads = []
+        for file, staged in inventory.values():
             subdir = hashlib.sha256(file["id"].encode()).hexdigest()
             archive_path = directory / subdir / staged
             if {"size", "md5Checksum"} <= file.keys():
