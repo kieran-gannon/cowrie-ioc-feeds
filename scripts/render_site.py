@@ -1,8 +1,9 @@
-"""Render a script-free GitHub Pages directory from the manifest."""
+"""Render the GitHub Pages feed directory from the manifest."""
 import argparse
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 from .common import escape, site_url
@@ -54,6 +55,7 @@ def render(manifest, output, base=None, reports=None):
         )
 
     updated = escape(manifest["generated_at_utc"])
+    updated_text = datetime.fromisoformat(manifest["generated_at_utc"]).strftime("%Y-%m-%d %H:%M:%S UTC")
     latest = escape(manifest["latest_utc_date"])
     region = escape(manifest["sensor_region"])
     hygiene = manifest["hygiene_summary"]
@@ -69,8 +71,36 @@ def render(manifest, output, base=None, reports=None):
     body = f"""<header class="intro">
 <h1>Honeypot IOC Feeds</h1>
 <p>{region} · Singapore GPU staging server · New York OpenWrt router</p>
-<p class="meta">Last updated <time datetime="{updated}">{updated}</time> · Latest closed UTC date <time datetime="{latest}">{latest}</time></p>
+<p class="meta">Data through <time datetime="{latest}">{latest}</time> (00:00–23:59 UTC)</p>
+<p class="meta">Last rebuilt <time id="last-rebuilt" datetime="{updated}" title="{updated}">{updated_text}</time></p>
+<p>Daily feeds cover 00:00–23:59 UTC of the previous UTC day. The primary rebuild is scheduled for <span data-utc-time="00:15">00:15 UTC</span>, with a fallback at <span data-utc-time="02:30">02:30 UTC</span> for late log exports or GitHub Actions delays.</p>
 </header>
+<script>
+(() => {{
+  try {{
+    const locale = navigator.language;
+    const clock = {{ hour: "numeric", minute: "2-digit", timeZoneName: "short" }};
+    const localTime = new Intl.DateTimeFormat(locale, clock);
+    const localDateTime = new Intl.DateTimeFormat(locale, {{
+      ...clock, year: "numeric", month: "short", day: "numeric", second: "2-digit",
+    }});
+    const rebuilt = document.getElementById("last-rebuilt");
+    const rebuiltText = localDateTime.format(new Date(rebuilt.dateTime));
+    const utcToday = new Date().toISOString().slice(0, 10);
+    const schedule = Array.from(document.querySelectorAll("[data-utc-time]"), (element) => {{
+      const utcTime = element.dataset.utcTime;
+      const local = localTime.format(new Date(utcToday + "T" + utcTime + ":00Z"));
+      return [element, local + " (" + element.textContent + ")"];
+    }});
+    rebuilt.textContent = rebuiltText;
+    for (const [element, label] of schedule) {{
+      element.textContent = label;
+    }}
+  }} catch {{
+    // The server-rendered UTC labels remain available.
+  }}
+}})();
+</script>
 <section aria-labelledby="directory">
 <h2 id="directory">Feed Directory</h2>
 <div class="table" tabindex="0" role="region" aria-label="Feed Directory">

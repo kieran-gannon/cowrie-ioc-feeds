@@ -2,6 +2,7 @@ import csv
 import hashlib
 import ipaddress
 import json
+from datetime import UTC, datetime
 
 from conftest import TARGET
 from scripts.common import empty_state
@@ -13,12 +14,24 @@ from scripts.render_site import render
 def test_output_integrity(sample, tmp_path):
     _, state = sample
     state["sensor_region"] = '<script>alert("fixture")</script>'
-    manifest = export(state, TARGET, tmp_path / "feeds")
+    built_at = datetime(2026, 12, 5, 11, 5, 44, 270470, tzinfo=UTC)
+    manifest = export(state, TARGET, tmp_path / "feeds", now=built_at)
     page = tmp_path / "index.html"
     render(manifest, page)
     validate(tmp_path)
     html = page.read_text()
-    assert "<script>" not in html
+    assert html.count("<script>") == 1
+    assert '<script>alert("fixture")</script>' not in html
+    timestamp = manifest["generated_at_utc"]
+    assert timestamp.endswith("Z") and datetime.fromisoformat(timestamp) == built_at
+    assert (
+        f'Last rebuilt <time id="last-rebuilt" datetime="{timestamp}" title="{timestamp}">'
+        '2026-12-05 11:05:44 UTC</time>'
+    ) in html
+    assert f'Data through <time datetime="{TARGET}">{TARGET}</time> (00:00–23:59 UTC)' in html
+    assert "Daily feeds cover 00:00–23:59 UTC of the previous UTC day." in html
+    for scheduled in ("00:15", "02:30"):
+        assert f'<span data-utc-time="{scheduled}">{scheduled} UTC</span>' in html
     assert "&lt;script&gt;" in html
     assert len(manifest["feeds"]) == 13
     for item in manifest["feeds"]:
