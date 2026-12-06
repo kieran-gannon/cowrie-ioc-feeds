@@ -134,6 +134,12 @@ def body_html(report: Report) -> str:
                 child.attrSet("target", "_blank")
                 child.attrSet("rel", "noopener noreferrer")
     html = parser.renderer.render(tokens, parser.options, {})
+    # The page footer repeats the draft's closing attribution; drop the body
+    # copy so the rendered report does not print the same credit twice.
+    html = re.sub(
+        r"\s*(?:<hr\s*/?>\s*)?<p>Drafted by Hermes Agent\b[^<]*</p>\s*$",
+        "\n", html, flags=re.S,
+    )
     # Wrap each table so wide tables scroll inside the article instead of
     # widening the page on a phone.
     parts = html.split("<table>")

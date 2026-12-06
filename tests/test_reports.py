@@ -92,6 +92,18 @@ def test_pages_and_manifest_hash(tmp_path):
     assert "Outlaw key persistence" in page.read_text()
 
 
+def test_closing_attribution_is_not_duplicated(tmp_path):
+    directory = tmp_path / "reports"
+    directory.mkdir()
+    body = ("## Key judgments\n\n1. Item.\n\n---\n\nDrafted by Hermes Agent (test) from deterministic "
+            "metrics; not human-reviewed.")
+    write_report(directory, body=body)
+    entries = render_pages(load(directory), tmp_path / "dist", BASE)
+    page = (tmp_path / "dist" / entries[0]["path"]).read_text()
+    assert "Drafted by Hermes Agent" not in page
+    assert page.count("Written by Hermes Agent") == 1
+
+
 def test_report_tables_scroll_inside_the_article(tmp_path):
     directory = tmp_path / "reports"
     directory.mkdir()
