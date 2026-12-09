@@ -168,6 +168,21 @@ def test_validate_rejects_missing_page(tmp_path):
         validate(tmp_path / "dist")
 
 
+def test_validate_accepts_reports_only_on_the_archive_page(tmp_path):
+    directory = tmp_path / "reports"
+    directory.mkdir()
+    days = [f"2026-11-{day}" for day in range(24, 31)] + ["2026-12-01"]
+    for day in days:
+        write_report(directory, day)
+    entries = render_pages(load(directory), tmp_path / "dist", BASE)
+    (tmp_path / "dist/feeds").mkdir(parents=True)
+    (tmp_path / "dist/feeds/manifest.json").write_text(json.dumps(manifest(entries)))
+    render(manifest(entries), tmp_path / "dist/index.html")
+
+    # The eighth report falls off the seven-item front page; it must still pass.
+    validate(tmp_path / "dist")
+
+
 def test_index_includes_reports_section(tmp_path):
     directory = tmp_path / "reports"
     directory.mkdir()

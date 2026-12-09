@@ -140,6 +140,8 @@ def validate(dist):
                 ipaddress.ip_address(line)
     manifest = json.loads((dist / "feeds/manifest.json").read_text(encoding="utf-8"))
     index = (dist / "index.html").read_text(encoding="utf-8")
+    listing = dist / "reports" / "index.html"
+    listing = listing.read_text(encoding="utf-8") if listing.is_file() else ""
     for entry in manifest.get("reports", []):
         if not re.fullmatch(r"reports/\d{4}-\d{2}-\d{2}\.html", str(entry.get("path", ""))):
             raise ValueError("invalid report path")
@@ -148,7 +150,10 @@ def validate(dist):
             raise ValueError(f"missing report page: {page}")
         if "<script" in page.read_text(encoding="utf-8").lower():
             raise ValueError(f"unescaped script in {page}")
-        if f'href="{entry["path"]}"' not in index:
+        # The front page carries only the newest reports; the rest are listed on
+        # the all-reports page, which links them relative to reports/.
+        if (f'href="{entry["path"]}"' not in index
+                and f'href="{page.name}"' not in listing):
             raise ValueError(f"report not linked from index: {entry['path']}")
 
 
