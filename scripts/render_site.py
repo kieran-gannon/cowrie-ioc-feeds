@@ -70,7 +70,7 @@ def render(manifest, output, base=None, reports=None):
 
     body = f"""<header class="intro">
 <h1>Honeypot IOC Feeds</h1>
-<p>{region} · Singapore AI inference node · New York OpenWrt router</p>
+<p>{region} · Singapore AI inference node · New York AI development workstation</p>
 <p class="meta">Data through <time datetime="{latest}">{latest}</time> (00:00–23:59 UTC)</p>
 <p class="meta">Last rebuilt <time id="last-rebuilt" datetime="{updated}" title="{updated}">{updated_text}</time></p>
 <p>Daily feeds cover 00:00–23:59 UTC of the previous UTC day. The primary rebuild is scheduled for <span data-utc-time="00:15">00:15 UTC</span>, with a fallback at <span data-utc-time="02:30">02:30 UTC</span> for late log exports or GitHub Actions delays.</p>
@@ -119,7 +119,7 @@ def render(manifest, output, base=None, reports=None):
 </section>
 <section id="methodology">
 <h2>Methodology &amp; Hygiene</h2>
-<p>Singapore emulates an Ubuntu AI inference node with an NVIDIA A100 80 GB, alongside Docker, Redis, Ollama, an OpenAI-compatible API, and a Ray Dashboard decoy. Its simulated model catalog advertises Qwen4, Qwen3.8, Gemma 4, and Kimi K3.1 Pro via an Ollama Cloud tag. New York emulates an OpenWrt 23.05.5 edge router with BusyBox, Cowrie SSH and Telnet, and a Galah LuCI web decoy. Both SSH sensors contribute to the same feeds. The public Docker feed uses Singapore’s observations.</p>
+<p>Singapore emulates an Ubuntu AI inference node with an NVIDIA A100 80 GB, alongside Docker, Redis, Ollama, an OpenAI-compatible API, and a Ray Dashboard decoy. Its simulated model catalog advertises Qwen4, Qwen3.8, Gemma 4, and Kimi K3.1 Pro via an Ollama Cloud tag. New York emulates a self-hosted Ubuntu AI development workstation with an NVIDIA RTX 4090, an OpenClaw gateway decoy, and a Galah-backed Open WebUI decoy. Verified OpenClaw payload captures can contribute to the shared feeds through the existing NYC receipt stream. Both SSH sensors contribute to the same feeds. The public Docker feed uses Singapore’s observations.</p>
 <p>Feeds use closed UTC days. The pipeline excludes loopback and other non-global addresses, the sensors’ own addresses, validation sessions, and configured benign scanner ranges.</p>
 <p>IP indicators age out after 30 days. The 24-hour and seven-day blocklists require qualifying activity within their respective windows. Redis <code>PING</code>, <code>INFO</code>, and <code>AUTH</code> sweeps do not qualify. Redis IPs require a verified inline capture or a clear exploit or persistence sequence. Observed file hashes are retained permanently.</p>
 <p>Redis downloader URLs in <code>payload-delivery-7d</code> are attributed to <code>redis-decoy</code> and marked <code>attempted</code>.</p>
