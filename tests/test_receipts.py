@@ -90,6 +90,26 @@ def test_receipt_metadata_merges_and_exports(tmp_path):
     assert "private=value" not in (out / "malware-hashes.json").read_text()
 
 
+def test_openclaw_receipt_uses_existing_nyc_archive_and_retains_provenance(tmp_path):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    captured = receipt(source_type="openclaw", sensor="openclaw-ny", parent_sha256=PARENT)
+    save(logs, NY, [captured, captured, {**captured, "sha256": PARENT, "validation": True}])
+    state = empty_state()
+    assert extract(TARGET, logs, state)
+    assert set(state["hashes"]) == {DIGEST}
+    assert state["hashes"][DIGEST]["hit_count"] == 1
+    assert state["ips"]["8.8.8.8"]["services"] == ["openclaw-ny"]
+    out = tmp_path / "out"
+    export(state, TARGET, out)
+    hashes = json.loads((out / "malware-hashes.json").read_text())["items"]
+    assert hashes[0]["source_types"] == ["openclaw"]
+    assert hashes[0]["parent_sha256"] == [PARENT]
+    delivery = json.loads((out / "payload-delivery-7d.json").read_text())["items"]
+    assert delivery[0]["services"] == ["openclaw-ny"]
+    assert delivery[0]["sha256"] == [DIGEST]
+
+
 def test_receipt_hygiene_and_missing_optional_fields(tmp_path):
     rows = [
         receipt(sha256=None, error="TimeoutError"),

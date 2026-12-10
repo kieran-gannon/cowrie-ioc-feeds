@@ -44,6 +44,7 @@ ALLOWLIST = ROOT / "config/benign_scanners.txt"
 RECEIPT_TECHNIQUES = {
     "cowrie": ["T1059.004", "T1105"],
     "galah": ["T1190", "T1105"],
+    "openclaw": ["T1059.004", "T1105"],
     "redis-inline": ["T1105"],
     "dropper_stage2": ["T1059.004", "T1105"],
 }
@@ -331,6 +332,8 @@ def classify(clean, *, excluded_ips=None):
                 tags.add("payload-fetch")
             if source_type == "galah" or (source_type == "dropper_stage2" and event.get("sensor") == "galah-ny"):
                 service = "galah-ny"
+            elif stream == NY_RECEIPTS and source_type == "openclaw":
+                service = "openclaw-ny"
         found_urls = {url for _, url in listed_urls}
         seen = utc(when)
         times = {"first_seen_utc": seen, "last_seen_utc": seen}
