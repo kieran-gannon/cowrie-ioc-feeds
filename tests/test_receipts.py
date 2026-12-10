@@ -174,7 +174,9 @@ def test_redis_inline_receipt_from_drive_to_site(tmp_path):
 
     html = (dist / "index.html").read_text()
     methodology = html.split('<section id="methodology">', 1)[1].split("</section>", 1)[0]
-    assert "Docker, Ollama, and Redis decoys" in methodology
+    assert "NVIDIA A100 80 GB" in methodology
+    assert "Ray Dashboard decoy" in methodology
+    assert "Kimi K3.1 Pro via an Ollama Cloud tag" in methodology
     assert "Singapore Redis inline captures" in methodology
     assert "<code>source_types</code>" in methodology
     assert html.count('<tr><th scope="row">') == len(manifest["feeds"])
