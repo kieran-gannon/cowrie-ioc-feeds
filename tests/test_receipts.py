@@ -190,6 +190,8 @@ def test_redis_inline_receipt_from_drive_to_site(tmp_path):
         if item["format"] == "txt":
             entries = lambda file: [line for line in file.read_text().splitlines() if not line.startswith("#")]
             expected = ["8.8.8.8"] if item["name"].startswith("high-confidence-ips-") else []
+            if item["name"] == "ai-sha256.txt":
+                expected = [DIGEST]
             assert entries(path) == entries(baseline_dir / item["name"]) + expected
 
     html = (dist / "index.html").read_text()

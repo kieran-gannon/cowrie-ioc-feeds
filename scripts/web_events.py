@@ -51,7 +51,7 @@ def normalize_web_event(stream, event):
     return {
         "timestamp": when.isoformat(), "src_ip": address, "path": string(path),
         "method": string(request.get("method")).upper(), "body": string(body),
-        "headers": headers, "validation": event.get("validation"),
+        "headers": headers, "listener_port": event.get("port"), "validation": event.get("validation"),
     }
 
 

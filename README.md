@@ -21,3 +21,28 @@ The seven-day payload delivery feed lists defanged URLs and hosts from fetch com
 ## License
 
 The pipeline code and documentation are available under the [MIT License](LICENSE).
+
+### AI-specific feeds
+
+Each family publishes one indicator per line in TXT and timestamped sensor
+and surface labels in JSON. IP and URL feeds cover seven closed UTC days.
+Verified hashes are retained across days.
+
+| Feed | Qualification |
+| --- | --- |
+| `llmjacking-active-ips` | Inference POST requests, excluding model discovery. |
+| `agentjacking-openclaw-ips` | OpenClaw RPC requests, tool invocations, gateway or token query probes, and Open WebUI auth POSTs. A bare WebSocket handshake does not qualify. |
+| `ray-rce-ips` | Ray job submissions with a nonempty entrypoint. |
+| `ai-infra-scanners` | Public sources probing monitored AI surfaces, including ordinary discovery. Use for monitoring. |
+| `canary-triggers-ips` | Validated callbacks. The feed remains empty until sanitized callback archives are available. |
+| `ai-payload-urls` | Defanged URLs tied to successful capture receipts with AI-surface provenance. |
+| `ai-sha256` | Verified AI-surface capture hashes, including Redis inline captures, with existing MalwareBazaar enrichment. |
+
+These feeds describe observed requests and captures. Request classifications
+carry no claim of successful inference, authentication or command execution.
+Raw prompts, credentials and RPC bodies are excluded from the feed rows.
+
+A canary input, when available, uses the `canary-triggers-sg` archive prefix.
+Only export the validated event marker (`event: canary.trigger`), UTC
+`timestamp` and `src_ip` from authenticated callbacks. Keep the original
+webhook journal and token identifiers private.

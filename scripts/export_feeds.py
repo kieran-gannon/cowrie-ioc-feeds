@@ -8,6 +8,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from .ai_signals import IP_FEEDS
 from .common import URL, day, defang, midnight, read_state, site_url, trim_url, utc, write_json
 from .extract_iocs import window_rows
 
@@ -117,6 +118,21 @@ def export(state, target, out_dir, *, now=None, base=None):
                      "mb_url": enrichment.get("reference_url"), "mb_tags": enrichment.get("tags", [])})
     structured("malware-hashes", None, rows, HASH_COLUMNS)
 
+    for feed in (*IP_FEEDS, "ai-payload-urls", "ai-sha256"):
+        field = {"ai-payload-urls": "url_defanged", "ai-sha256": "sha256"}.get(feed, "ip")
+        days = None if field == "sha256" else 7
+        items = window_rows(state, target, feed, days)
+        rows = [{**row, field: key} for key, row in sorted(items.items())]
+        if field == "sha256":
+            for row in rows:
+                enrichment = state["enrichment_cache"].get(row[field], {})
+                row.update(mb_status=enrichment.get("status", "pending"),
+                           mb_url=enrichment.get("reference_url"))
+        structured(feed, days, rows)
+        name = f"{feed}.txt"
+        (out_dir / name).write_text("".join(f"{key}\n" for key in sorted(items)), encoding="utf-8")
+        record(name, f"{days}d" if days else "permanent", len(items))
+
     fingerprints = window_rows(state, target, "hassh", 7)
     structured("hassh-7d", 7, [{"hassh": key, **row} for key, row in sorted(fingerprints.items())])
     hygiene = state["days"].get(target.isoformat(), {}).get("hygiene", {})
@@ -137,7 +153,14 @@ def validate(dist):
     for path in (dist / "feeds").glob("*.txt"):
         for line in path.read_text(encoding="utf-8").splitlines():
             if line and not line.startswith("#"):
-                ipaddress.ip_address(line)
+                if path.stem == "ai-sha256":
+                    if not re.fullmatch(r"[0-9a-f]{64}", line):
+                        raise ValueError("invalid AI sample digest")
+                elif path.stem == "ai-payload-urls":
+                    if not re.fullmatch(r"hxxps?://[^\s]+", line):
+                        raise ValueError("invalid defanged AI payload URL")
+                else:
+                    ipaddress.ip_address(line)
     manifest = json.loads((dist / "feeds/manifest.json").read_text(encoding="utf-8"))
     index = (dist / "index.html").read_text(encoding="utf-8")
     listing = dist / "reports" / "index.html"

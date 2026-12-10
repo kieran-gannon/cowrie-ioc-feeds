@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
+from .ai_signals import IP_FEEDS, NEW_STREAMS, WEBUI_CUTOVER, payload_surface, request_signals, sensor
 from .common import NY_RECEIPTS, NY_SSH, RECEIPT_STREAMS, REDIS_STREAM, ROOT, SERVICES, SSH_STREAMS, WEB_STREAMS, day, ip, read_state, stream_for, timestamp, utc, write_json
 
 from .payload_delivery import command_delivery_urls, delivery_urls, is_shared_hosting
@@ -45,6 +46,10 @@ RECEIPT_TECHNIQUES = {
     "cowrie": ["T1059.004", "T1105"],
     "galah": ["T1190", "T1105"],
     "openclaw": ["T1059.004", "T1105"],
+    "ray": ["T1059.004", "T1105"],
+    "docker": ["T1105"],
+    "docker-cmd": ["T1105"],
+    "redis": ["T1105"],
     "redis-inline": ["T1105"],
     "dropper_stage2": ["T1059.004", "T1105"],
 }
@@ -158,7 +163,7 @@ def clean_events(directory, target, policy, scanners, stats):
             if receipt:
                 observed = observed or event.get("observed_at_utc") or event.get("fetched_at_utc")
             when = timestamp(observed)
-            address = ip(event.get("src_ip"))
+            address = ip(event.get("remote_ip" if stream == "ray-decoy" else "src_ip"))
         except (ValueError, OverflowError, TypeError, KeyError, OSError):
             stats["excluded_noise"] += 1
             continue
@@ -181,6 +186,11 @@ def clean_events(directory, target, policy, scanners, stats):
         artifact = event.get("validation") is True or (
             stream in SSH_STREAMS and validation_artifact(event, policy["excluded_filename_globs"])
         ) or session in policy.get("excluded_session_ids", ())
+        if stream in NEW_STREAMS:
+            artifact = artifact or any(
+                "DASHBOARD_VALIDATION_" in string(event.get(field)).upper()
+                for field in ("request", "path", "body", "entrypoint")
+            )
         if redis_log and string(event.get("cmd")).upper() != "AUTH":
             artifact = artifact or any(
                 "DASHBOARD_VALIDATION_" in arg.upper()
@@ -284,7 +294,7 @@ def order_redis_events(clean):
     yield from sorted(redis, key=lambda item: item[2])
 
 
-def classify(clean, *, excluded_ips=None):
+def classify(clean, *, excluded_ips=None, ai=None):
     ips, hashes, hassh, delivery = {}, {}, {}, {}
     ip_sessions = defaultdict(set)
     auth = {}
@@ -295,6 +305,16 @@ def classify(clean, *, excluded_ips=None):
     redis_sessions = defaultdict(RedisSession)
     redis_excluded = SENSOR_IPS | set(excluded_ips or ())
     for stream, event, when, address, session in order_redis_events(clean):
+        seen = utc(when)
+        times = {"first_seen_utc": seen, "last_seen_utc": seen}
+        if ai is not None and (stream != "galah-ny" or when >= timestamp(WEBUI_CUTOVER)):
+            surface, feed_names = request_signals(stream, event)
+            for feed in feed_names:
+                merge(ai.setdefault(feed, {}), address, {
+                    **times, "hit_count": 1, "sensors": [sensor(surface)], "surfaces": [surface],
+                })
+        if stream in NEW_STREAMS:
+            continue
         event_id = event.get("eventid") if stream in SSH_STREAMS else None
         session_key = (address, session)
         redis_log = stream == REDIS_STREAM
@@ -334,9 +354,18 @@ def classify(clean, *, excluded_ips=None):
                 service = "galah-ny"
             elif stream == NY_RECEIPTS and source_type == "openclaw":
                 service = "openclaw-ny"
+            if ai is not None and (surface := payload_surface(source_type, event.get("sensor"))):
+                if surface == "galah-ny" and when < timestamp(WEBUI_CUTOVER):
+                    surface = None
+            else:
+                surface = None
+            if surface:
+                metadata = {**times, "sensors": [sensor(surface)], "surfaces": [surface],
+                            "source_types": [source_type], "hit_count": 1}
+                merge(ai.setdefault("ai-sha256", {}), sha256, metadata)
+                for _, url in listed_urls:
+                    merge(ai.setdefault("ai-payload-urls", {}), url, {**metadata, "sha256": [sha256]})
         found_urls = {url for _, url in listed_urls}
-        seen = utc(when)
-        times = {"first_seen_utc": seen, "last_seen_utc": seen}
         mitre = {technique for tag in tags for technique in RULES[tag]}
         if receipt:
             mitre.update(RECEIPT_TECHNIQUES.get(source_type, ()))
@@ -415,18 +444,20 @@ def extract(target, log_dir, state, config=HYGIENE, allowlist=ALLOWLIST, force=F
         return False
     settings, scanners = load_policy(config, allowlist)
     stats = dict.fromkeys(("raw_events", "excluded_noise", "excluded_benign_scanners", "parse_errors"), 0)
+    ai = {}
     ips, hashes, hassh, delivery = classify(
-        clean_events(log_dir, target, settings, scanners, stats),
+        clean_events(log_dir, target, settings, scanners, stats), ai=ai,
         excluded_ips={ip(value) for value in settings["excluded_ips"]},
     )
     if strict_archives and stats.get("archive_errors"):
         raise RuntimeError(f"Unreadable Drive archive for {target}; IOC state was left unchanged")
     state["days"][date_key] = {"ips": ips, "hashes": hashes, "hassh": hassh,
-                               "payload_delivery": delivery, "hygiene": stats}
+                               "payload_delivery": delivery, "hygiene": stats, **ai}
     state["processed_dates"] = sorted(state["days"])
     latest = day(state["processed_dates"][-1])
     for key, bucket in state["days"].items():
-        for table, retention in (("ips", 30), ("hassh", 7), ("payload_delivery", 7)):
+        for table, retention in (("ips", 30), ("hassh", 7), ("payload_delivery", 7),
+                                 *((feed, 7) for feed in IP_FEEDS), ("ai-payload-urls", 7)):
             if day(key) < latest - timedelta(days=retention - 1):
                 bucket.pop(table, None)
     state["ips"] = window_rows(state, latest, "ips", 30)

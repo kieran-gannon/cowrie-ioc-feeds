@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime
 
 from conftest import TARGET
+from scripts.ai_signals import IP_FEEDS
 from scripts.common import empty_state
 from scripts.export_feeds import export, validate
 from scripts.extract_iocs import extract
@@ -33,7 +34,7 @@ def test_output_integrity(sample, tmp_path):
     for scheduled in ("00:15", "02:30"):
         assert f'<span data-utc-time="{scheduled}">{scheduled} UTC</span>' in html
     assert "&lt;script&gt;" in html
-    assert len(manifest["feeds"]) == 13
+    assert len(manifest["feeds"]) == 13 + 2 * (len(IP_FEEDS) + 2)
     for item in manifest["feeds"]:
         path = tmp_path / item["path"]
         data = path.read_bytes()
