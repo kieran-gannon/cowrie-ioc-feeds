@@ -122,8 +122,25 @@ def render(manifest, output, base=None, reports=None):
 <p>Singapore emulates an Ubuntu AI inference node with an NVIDIA A100 80 GB, alongside Docker, Redis, Ollama, an OpenAI-compatible API, and a Ray Dashboard decoy. Its simulated model catalog advertises Qwen4, Qwen3.8, Gemma 4, and Kimi K3.1 Pro via an Ollama Cloud tag. New York emulates a self-hosted Ubuntu AI development workstation with an NVIDIA RTX 4090, an OpenClaw gateway decoy, and a Galah-backed Open WebUI decoy. Verified OpenClaw payload captures can contribute to the shared feeds through the existing NYC receipt stream. Both SSH sensors contribute to the same feeds. The public Docker feed uses Singapore’s observations.</p>
 <p>Feeds use closed UTC days. The pipeline excludes loopback and other non-global addresses, the sensors’ own addresses, validation sessions, and configured benign scanner ranges.</p>
 <p>IP indicators age out after 30 days. The 24-hour and seven-day blocklists require qualifying activity within their respective windows. Redis <code>PING</code>, <code>INFO</code>, and <code>AUTH</code> sweeps do not qualify. Redis IPs require a verified inline capture or a clear exploit or persistence sequence. Observed file hashes are retained permanently.</p>
-<p>AI feeds separate inference requests, OpenClaw RPC and access attempts, Ray job submissions, and broad AI surface probes. A probe or request records observed activity without establishing compromise. Use the scanner feed for monitoring.</p>
-<p>AI payload URLs require a successful capture receipt, and AI hashes include verified inline captures. Canary triggers require validated callback events; an empty feed can also indicate that callback archives are unavailable.</p>
+<h3 id="ai-feed-rules">AI feed classification</h3>
+<p>AI IP and URL feeds cover seven closed UTC days. Verified AI hashes are retained across days. JSON entries include first and last observation times, sensor regions, and decoy surfaces.</p>
+<dl>
+<dt><code>llmjacking-active-ips</code></dt>
+<dd>POST requests to <code>/api/generate</code>, <code>/api/chat</code>, <code>/v1/chat/completions</code>, <code>/v1/responses</code>, or <code>/v1/completions</code> on supported AI surfaces. Model discovery is excluded. Rejected and rate-limited inference requests can qualify.</dd>
+<dt><code>agentjacking-openclaw-ips</code></dt>
+<dd>OpenClaw WebSocket JSON frames with an RPC method, POST requests to <code>/tools/invoke</code>, HTTP requests or upgrade handshakes with a <code>token</code> or <code>gatewayUrl</code> query key, or Open WebUI auth POSTs under <code>/api/v1/auths/</code>. A bare handshake does not qualify.</dd>
+<dt><code>ray-rce-ips</code></dt>
+<dd>POST requests to <code>/api/jobs/</code> with a nonempty logged entrypoint. The decoy records submissions without executing them.</dd>
+<dt><code>ai-infra-scanners</code></dt>
+<dd>Requests to the monitored AI surfaces, including ordinary browsing, model discovery, health checks, and WebSocket traffic. Use this feed for monitoring.</dd>
+<dt><code>canary-triggers-ips</code></dt>
+<dd>Validated Singapore canary callbacks from a sanitized archive. Generic HTTPS traffic does not qualify. This feed stays empty until callback archives are available.</dd>
+<dt><code>ai-payload-urls</code></dt>
+<dd>Defanged URLs tied to successful capture receipts attributed to Ray, OpenClaw, Galah Open WebUI, Docker, or Redis. Failed fetches and inline captures without a URL do not qualify.</dd>
+<dt><code>ai-sha256</code></dt>
+<dd>Verified capture hashes from those surfaces, including Redis inline captures and stage-two receipts with recognized surface attribution. MalwareBazaar status is enrichment.</dd>
+</dl>
+<p>Requests and sessions can qualify for multiple feeds. These observations do not establish successful inference, authentication, command execution, or compromise.</p>
 <p>Redis downloader URLs in <code>payload-delivery-7d</code> are attributed to <code>redis-decoy</code> and marked <code>attempted</code>.</p>
 <p>Hashes identify observed file transfers and verified payload captures (including Cowrie, Galah, and Singapore Redis inline captures), with provenance recorded in <code>source_types</code>. Transfers marked incomplete are excluded from the hash feed. MalwareBazaar results indicate whether a hash is known to that service.</p>
 <p class="meta">{counts}</p>
