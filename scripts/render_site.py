@@ -134,7 +134,7 @@ def render(manifest, output, base=None, reports=None):
 <dt><code>ai-infra-scanners</code></dt>
 <dd>Requests to the monitored AI surfaces, including ordinary browsing, model discovery, health checks, and WebSocket traffic. Use this feed for monitoring.</dd>
 <dt><code>canary-triggers-ips</code></dt>
-<dd>Validated Singapore canary callbacks from a sanitized archive. Generic HTTPS traffic does not qualify. This feed stays empty until callback archives are available.</dd>
+<dd>Validated Singapore canary callbacks from a sanitized archive. Generic HTTPS traffic does not qualify. Singapore’s callback exporter is live. Eligible callbacks appear after the next closed UTC day build. The feed is empty until the first eligible callback arrives.</dd>
 <dt><code>ai-payload-urls</code></dt>
 <dd>Defanged URLs tied to successful capture receipts attributed to Ray, OpenClaw, Galah Open WebUI, Docker, or Redis. Failed fetches and inline captures without a URL do not qualify.</dd>
 <dt><code>ai-sha256</code></dt>

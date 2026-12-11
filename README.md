@@ -34,7 +34,7 @@ Verified hashes are retained across days.
 | `agentjacking-openclaw-ips` | OpenClaw RPC requests, tool invocations, gateway or token query probes, and Open WebUI auth POSTs. A bare WebSocket handshake does not qualify. |
 | `ray-rce-ips` | Ray job submissions with a nonempty entrypoint. |
 | `ai-infra-scanners` | Public sources probing monitored AI surfaces, including ordinary discovery. Use for monitoring. |
-| `canary-triggers-ips` | Validated callbacks. The feed remains empty until sanitized callback archives are available. |
+| `canary-triggers-ips` | Validated callbacks. Singapore’s exporter is live. Eligible callbacks appear after the next closed UTC day build. |
 | `ai-payload-urls` | Defanged URLs tied to successful capture receipts with AI-surface provenance. |
 | `ai-sha256` | Verified AI-surface capture hashes, including Redis inline captures, with existing MalwareBazaar enrichment. |
 
@@ -42,7 +42,7 @@ These feeds describe observed requests and captures. Request classifications
 carry no claim of successful inference, authentication or command execution.
 Raw prompts, credentials and RPC bodies are excluded from the feed rows.
 
-A canary input, when available, uses the `canary-triggers-sg` archive prefix.
+The Singapore canary exporter uses the `canary-triggers-sg` archive prefix.
 Only export the validated event marker (`event: canary.trigger`), UTC
 `timestamp` and `src_ip` from authenticated callbacks. Keep the original
 webhook journal and token identifiers private.
